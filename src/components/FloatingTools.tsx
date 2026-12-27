@@ -97,6 +97,60 @@ export function exportCatalogJson(params: {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
+function escapeCsvCell(value: string | number | boolean): string {
+  const str = String(value ?? '');
+  if (/[",\n;]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function exportCatalogCsv(params: {
+  folders: CloudFolder[];
+  files: CloudFile[];
+}): void {
+  const folderById = new Map(params.folders.map((f) => [f.id, f.name]));
+  const header = [
+    'Nome',
+    'Categoria',
+    'Pasta',
+    'Tamanho (bytes)',
+    'Tamanho legivel',
+    'Tipo MIME',
+    'Checksum',
+    'Favorito',
+    'Lixeira',
+    'Atualizado em',
+  ];
+  const rows = params.files.map((f) => [
+    f.name,
+    CATEGORY_LABELS[f.category],
+    f.folderId ? folderById.get(f.folderId) || 'Pasta' : 'Meu Drive',
+    f.sizeBytes,
+    formatBytes(f.sizeBytes),
+    f.mimeType,
+    f.checksumFnv1a,
+    f.starred ? 'Sim' : 'Não',
+    f.trashedAt !== null ? 'Sim' : 'Não',
+    new Date(f.updatedAt).toISOString(),
+  ]);
+  const csv = [header, ...rows]
+    .map((line) => line.map(escapeCsvCell).join(';'))
+    .join('\n');
+
+  const blob = new Blob([`\uFEFF${csv}`], {
+    type: 'text/csv;charset=utf-8',
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `pappo-relatorio-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
 interface CommandItem {
   id: string;
   group: string;

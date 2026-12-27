@@ -2,14 +2,18 @@ import React, { useRef, useState } from 'react';
 import {
   Camera,
   Check,
+  Database,
   Download,
   Eye,
+  FileSpreadsheet,
+  Keyboard,
   LayoutGrid,
   Link2,
   LogOut,
   Monitor,
   Moon,
   Palette,
+  RotateCcw,
   ShieldCheck,
   Sun,
   Trash2,
@@ -28,13 +32,14 @@ import type {
 import {
   ACCENT_PRESETS,
   contrastTextForHex,
+  DEFAULT_PREFERENCES,
   SHARE_DURATION_PRESETS,
   SHARE_STYLE_OPTIONS,
   VIEW_MODE_OPTIONS,
 } from '../utils/cloudUtils';
 import { updateProfile } from '../services/cloudApi';
 
-type SettingsTab = 'profile' | 'appearance' | 'organization' | 'links' | 'account';
+type SettingsTab = 'profile' | 'appearance' | 'organization' | 'links' | 'data' | 'account';
 
 interface SettingsViewProps {
   user: CloudUserAccount;
@@ -42,18 +47,23 @@ interface SettingsViewProps {
   onUpdatePreferences: (patch: Partial<UserPreferences>) => Promise<void>;
   onPickAvatarFile: (file: File) => void;
   onLogout: () => Promise<void>;
+  onExportJson: () => void;
+  onExportCsv: () => void;
+  onOpenTools: (tab?: 'organize' | 'cleanup' | 'batch' | 'links' | 'data') => void;
 }
 
 const TABS: Array<{
   id: SettingsTab;
   label: string;
+  shortLabel: string;
   icon: React.ComponentType<{ size?: number }>;
 }> = [
-  { id: 'profile', label: 'Perfil', icon: User },
-  { id: 'appearance', label: 'Aparência', icon: Palette },
-  { id: 'organization', label: 'Organização', icon: LayoutGrid },
-  { id: 'links', label: 'Links', icon: Link2 },
-  { id: 'account', label: 'Conta', icon: ShieldCheck },
+  { id: 'profile', label: 'Perfil', shortLabel: 'Perfil', icon: User },
+  { id: 'appearance', label: 'Aparência', shortLabel: 'Visual', icon: Palette },
+  { id: 'organization', label: 'Organização', shortLabel: 'Grade', icon: LayoutGrid },
+  { id: 'links', label: 'Links', shortLabel: 'Links', icon: Link2 },
+  { id: 'data', label: 'Dados e Backup', shortLabel: 'Dados', icon: Database },
+  { id: 'account', label: 'Conta', shortLabel: 'Conta', icon: ShieldCheck },
 ];
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -62,6 +72,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onUpdatePreferences,
   onPickAvatarFile,
   onLogout,
+  onExportJson,
+  onExportCsv,
+  onOpenTools,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>('profile');
   const [name, setName] = useState(user.name);
@@ -70,6 +83,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [savingProfile, setSavingProfile] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const [savedLinksNotice, setSavedLinksNotice] = useState(false);
+  const [resetDone, setResetDone] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const prefs = user.preferences;
 
@@ -110,15 +124,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </p>
       </div>
 
-      {/* Minimalist Segmented Tab Bar */}
+      {/* Minimalist Floating Segmented Tab Bar */}
       <div
         role="tablist"
         aria-label="Seções de configuração"
-        className="grid grid-cols-5 sm:flex items-center gap-1 p-1 rounded-2xl"
-        style={{
-          backgroundColor: 'var(--bg-subtle)',
-          border: '1px solid var(--border-color)',
-        }}
+        className="grid grid-cols-6 sm:flex items-center gap-0.5 sm:gap-1 p-1 rounded-2xl floating-panel"
       >
         {TABS.map((tab) => {
           const Icon = tab.icon;
@@ -130,7 +140,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               role="tab"
               aria-selected={active}
               onClick={() => setActiveTab(tab.id)}
-              className={`min-h-[44px] sm:h-10 px-1 sm:px-3.5 py-1.5 sm:py-0 rounded-xl text-[10px] sm:text-xs font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 whitespace-nowrap shrink-0 transition-all ${
+              className={`min-h-[44px] sm:h-10 px-0.5 sm:px-3.5 py-1.5 sm:py-0 rounded-xl text-[10px] sm:text-xs font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 whitespace-nowrap shrink-0 transition-all ${
                 active ? 'shadow-sm' : 'hover:bg-black/5 dark:hover:bg-white/5'
               }`}
               style={{
@@ -139,13 +149,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               }}
             >
               <Icon size={15} />
-              <span className="sm:hidden">
-                {tab.id === 'appearance'
-                  ? 'Visual'
-                  : tab.id === 'organization'
-                  ? 'Grade'
-                  : tab.label}
-              </span>
+              <span className="sm:hidden">{tab.shortLabel}</span>
               <span className="hidden sm:inline">{tab.label}</span>
             </button>
           );
@@ -480,11 +484,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               checked={prefs.confirmBeforeDelete}
               onChange={(v) => void onUpdatePreferences({ confirmBeforeDelete: v })}
             />
-            <ToggleRow
-              label="Barra lateral compacta no computador"
-              checked={prefs.compactSidebar}
-              onChange={(v) => void onUpdatePreferences({ compactSidebar: v })}
-            />
           </div>
         </div>
       )}
@@ -661,6 +660,101 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 {savedLinksNotice && <Check size={14} />}
                 <span>{savedLinksNotice ? 'Salvo' : 'Salvar'}</span>
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== TAB: DADOS E BACKUP ==================== */}
+      {activeTab === 'data' && (
+        <div className="surface-card p-5 sm:p-6 space-y-5 animate-fade-in">
+          <div>
+            <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+              Backup, relatórios e manutenção
+            </p>
+            <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+              Exporte seus registros ou abra diagnósticos avançados da nuvem.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={onExportJson}
+              className="p-3.5 rounded-2xl text-left flex items-center gap-3 btn-accent"
+            >
+              <Download size={18} className="shrink-0" />
+              <div>
+                <p className="text-xs font-bold">Exportar catálogo (.json)</p>
+                <p className="text-[11px] opacity-85">Lista estruturada com verificações</p>
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={onExportCsv}
+              className="p-3.5 rounded-2xl text-left flex items-center gap-3 hover:bg-[var(--bg-hover)]"
+              style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-primary)' }}
+            >
+              <FileSpreadsheet size={18} style={{ color: 'var(--accent)' }} className="shrink-0" />
+              <div>
+                <p className="text-xs font-bold">Exportar planilha (.csv)</p>
+                <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Compatível com Excel e Planilhas
+                </p>
+              </div>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => onOpenTools('cleanup')}
+              className="h-11 px-4 rounded-2xl text-xs font-semibold flex items-center justify-center gap-2 hover:bg-[var(--bg-hover)]"
+              style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-primary)' }}
+            >
+              <ShieldCheck size={15} style={{ color: 'var(--accent)' }} />
+              <span>Abrir limpeza e integridade</span>
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                await onUpdatePreferences(DEFAULT_PREFERENCES);
+                setResetDone(true);
+                setTimeout(() => setResetDone(false), 2200);
+              }}
+              className="h-11 px-4 rounded-2xl text-xs font-semibold flex items-center justify-center gap-2 hover:bg-[var(--bg-hover)]"
+              style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-primary)' }}
+            >
+              {resetDone ? <Check size={15} className="text-emerald-600" /> : <RotateCcw size={15} />}
+              <span>{resetDone ? 'Padrões restaurados' : 'Restaurar padrões visuais'}</span>
+            </button>
+          </div>
+
+          <div className="space-y-2 pt-2" style={{ borderTop: '1px solid var(--border-color)' }}>
+            <p className="text-xs font-semibold flex items-center gap-1.5" style={{ color: 'var(--text-secondary)' }}>
+              <Keyboard size={14} />
+              <span>Atalhos de teclado</span>
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              {[
+                { k: 'Ctrl / ⌘ + K', v: 'Busca e comandos rápidos' },
+                { k: 'M', v: 'Abrir ou fechar menu' },
+                { k: 'T', v: 'Central de ferramentas' },
+                { k: 'U', v: 'Enviar arquivo' },
+                { k: 'N', v: 'Nova nota' },
+                { k: 'Esc', v: 'Fechar painéis ou limpar seleção' },
+              ].map((s) => (
+                <div
+                  key={s.k}
+                  className="px-3 py-2 rounded-xl flex items-center justify-between gap-2"
+                  style={{ backgroundColor: 'var(--bg-subtle)' }}
+                >
+                  <span style={{ color: 'var(--text-secondary)' }}>{s.v}</span>
+                  <kbd className="font-mono text-[10px] font-bold shrink-0" style={{ color: 'var(--text-primary)' }}>
+                    {s.k}
+                  </kbd>
+                </div>
+              ))}
             </div>
           </div>
         </div>

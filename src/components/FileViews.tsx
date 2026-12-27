@@ -660,17 +660,17 @@ export const FileViews: React.FC<FileViewsProps> = ({
   /* === 5. GRID COMPACT, 6. GRID STANDARD, 7. GRID LARGE === */
   const folderGridCls =
     viewMode === 'grid-compact'
-      ? 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-2.5'
+      ? 'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-3'
       : viewMode === 'grid-large'
-      ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3 gap-4'
-      : 'grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-3.5';
+      ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5'
+      : 'grid-cols-2 sm:grid-cols-2 lg:grid-cols-3 gap-4';
 
   const fileGridCls =
     viewMode === 'grid-compact'
-      ? 'grid-cols-2 sm:grid-cols-4 md:grid-cols-5 xl:grid-cols-7 gap-2.5'
+      ? 'grid-cols-2 sm:grid-cols-4 md:grid-cols-5 xl:grid-cols-7 gap-3'
       : viewMode === 'grid-large'
-      ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4'
-      : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3.5';
+      ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5'
+      : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4';
 
   const thumbAspect =
     viewMode === 'grid-compact'
@@ -680,10 +680,10 @@ export const FileViews: React.FC<FileViewsProps> = ({
       : 'aspect-[4/3]';
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       {folders.length > 0 && (
-        <section className="space-y-2.5">
-          <h3 className="text-xs font-semibold tracking-wide" style={{ color: 'var(--text-muted)' }}>
+        <section className="space-y-3">
+          <h3 className="text-xs font-semibold tracking-wide px-0.5" style={{ color: 'var(--text-muted)' }}>
             Pastas ({folders.length})
           </h3>
           <div className={`grid ${folderGridCls}`}>
@@ -694,8 +694,8 @@ export const FileViews: React.FC<FileViewsProps> = ({
                 <div
                   key={folder.id}
                   {...folderDropProps(folder)}
-                  className={`relative surface-card transition-colors group ${
-                    viewMode === 'grid-compact' ? 'p-2.5' : viewMode === 'grid-large' ? 'p-4' : 'p-3.5'
+                  className={`relative surface-card transition-all duration-150 hover:border-[var(--border-strong)] group ${
+                    viewMode === 'grid-compact' ? 'p-3' : viewMode === 'grid-large' ? 'p-5' : 'p-4'
                   }`}
                   style={{
                     borderColor:
@@ -709,10 +709,10 @@ export const FileViews: React.FC<FileViewsProps> = ({
                     onClick={() => onOpenFolder(folder)}
                     className={`w-full text-left flex ${
                       viewMode === 'grid-large'
-                        ? 'flex-col items-start gap-3.5'
+                        ? 'flex-col items-start gap-4'
                         : viewMode === 'grid-compact'
-                        ? 'flex-col sm:flex-row items-start sm:items-center gap-2 sm:gap-2.5'
-                        : 'flex-col sm:flex-row items-start sm:items-center gap-2.5 sm:gap-3.5'
+                        ? 'flex-col sm:flex-row items-start sm:items-center gap-2.5'
+                        : 'flex-col sm:flex-row items-start sm:items-center gap-3 sm:gap-3.5'
                     }`}
                   >
                     <FolderGlyph
@@ -726,7 +726,7 @@ export const FileViews: React.FC<FileViewsProps> = ({
                       <p className="text-sm font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
                         {folder.name}
                       </p>
-                      <p className="text-xs mt-0.5 tabular-nums truncate flex items-center gap-1" style={{ color: 'var(--text-muted)' }}>
+                      <p className="text-xs mt-1 tabular-nums truncate flex items-center gap-1" style={{ color: 'var(--text-muted)' }}>
                         <span>
                           {(() => {
                             const count = folderCounts.get(folder.id) || 0;
@@ -753,10 +753,10 @@ export const FileViews: React.FC<FileViewsProps> = ({
                       const key = `fld-${folder.id}`;
                       setOpenMenuKey((k) => (k === key ? null : key));
                     }}
-                    className="absolute top-2.5 right-2 w-8 h-8 rounded-lg flex items-center justify-center hover:bg-[var(--bg-hover)]"
+                    className="absolute top-3 right-2.5 w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] transition-colors"
                     style={{ color: 'var(--text-muted)' }}
                   >
-                    <MoreHorizontal size={17} />
+                    <MoreHorizontal size={16} />
                   </button>
                   {renderFolderMenu(folder)}
                 </div>
@@ -767,8 +767,8 @@ export const FileViews: React.FC<FileViewsProps> = ({
       )}
 
       {files.length > 0 && (
-        <section className="space-y-2.5">
-          <h3 className="text-xs font-semibold tracking-wide" style={{ color: 'var(--text-muted)' }}>
+        <section className="space-y-3">
+          <h3 className="text-xs font-semibold tracking-wide px-0.5" style={{ color: 'var(--text-muted)' }}>
             Arquivos ({files.length})
           </h3>
           <div className={`grid ${fileGridCls}`}>
@@ -779,7 +779,7 @@ export const FileViews: React.FC<FileViewsProps> = ({
                   key={file.id}
                   draggable={!isTrash}
                   onDragStart={(e) => handleDragStartFile(e, file)}
-                  className="relative surface-card overflow-visible flex flex-col transition-colors group"
+                  className="relative surface-card overflow-visible flex flex-col transition-all duration-150 hover:border-[var(--border-strong)] group"
                   style={{
                     borderColor: selected ? 'var(--accent)' : 'var(--border-color)',
                     backgroundColor: selected ? 'var(--accent-soft)' : 'var(--bg-surface)',
@@ -788,7 +788,7 @@ export const FileViews: React.FC<FileViewsProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenFile(file)}
-                    className={`w-full ${thumbAspect} overflow-hidden rounded-t-[13px] block`}
+                    className={`w-full ${thumbAspect} overflow-hidden rounded-t-[17px] block`}
                     style={{ backgroundColor: 'var(--bg-subtle)' }}
                   >
                     <FileThumbnail file={file} />
@@ -799,7 +799,7 @@ export const FileViews: React.FC<FileViewsProps> = ({
                     type="button"
                     aria-label={selected ? `Desselecionar ${file.name}` : `Selecionar ${file.name}`}
                     onClick={() => onToggleSelectFile(file.id)}
-                    className={`absolute top-2 left-2 w-7 h-7 rounded-lg flex items-center justify-center transition-opacity border ${
+                    className={`absolute top-2.5 left-2.5 w-7 h-7 rounded-full flex items-center justify-center transition-opacity border ${
                       selected
                         ? 'opacity-100 btn-accent border-transparent'
                         : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 bg-white/90 dark:bg-slate-900/90 border-black/15 dark:border-white/20 text-transparent'
@@ -817,9 +817,9 @@ export const FileViews: React.FC<FileViewsProps> = ({
                       const key = `fil-${file.id}`;
                       setOpenMenuKey((k) => (k === key ? null : key));
                     }}
-                    className="absolute top-2 right-2 w-8 h-8 rounded-lg flex items-center justify-center bg-white/90 dark:bg-slate-900/85 text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 shadow-sm"
+                    className="absolute top-2.5 right-2.5 w-8 h-8 rounded-full flex items-center justify-center bg-white/92 dark:bg-slate-900/88 text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 shadow-sm transition-colors"
                   >
-                    <MoreHorizontal size={16} />
+                    <MoreHorizontal size={15} />
                   </button>
 
                   {/* Metadata */}
@@ -827,7 +827,7 @@ export const FileViews: React.FC<FileViewsProps> = ({
                     type="button"
                     onClick={() => onOpenFile(file)}
                     className={`w-full text-left flex-1 ${
-                      viewMode === 'grid-compact' ? 'p-2' : 'p-3'
+                      viewMode === 'grid-compact' ? 'p-2.5' : 'p-3.5'
                     }`}
                   >
                     <p
@@ -838,7 +838,7 @@ export const FileViews: React.FC<FileViewsProps> = ({
                     >
                       {displayName(file)}
                     </p>
-                    <p className="text-[11px] mt-0.5 tabular-nums truncate" style={{ color: 'var(--text-muted)' }}>
+                    <p className="text-[11px] mt-1 tabular-nums truncate" style={{ color: 'var(--text-muted)' }}>
                       {formatBytes(file.sizeBytes)} · {formatRelativePtBr(file.updatedAt)}
                       {file.starred ? ' · ★' : ''}
                     </p>

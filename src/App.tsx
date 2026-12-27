@@ -3,13 +3,15 @@ import {
   Activity,
   ArrowDownUp,
   CheckSquare,
+  ChevronDown,
   ChevronRight,
   Clock,
   Cloud,
   Columns,
-  Download,
+  Copy,
   FilePlus2,
   FolderInput,
+  FolderKanban,
   FolderPlus,
   GalleryHorizontal,
   Grid2x2,
@@ -20,14 +22,14 @@ import {
   Loader2,
   LogOut,
   Moon,
-  PanelLeftClose,
-  PanelLeftOpen,
   Plus,
+  Replace,
   Rows3,
   Search,
   Settings,
   Share2,
   ShieldCheck,
+  Sparkles,
   Star,
   Sun,
   Trash2,
@@ -59,6 +61,7 @@ import {
   createNote,
   deleteFilePermanent,
   deleteFolderPermanent,
+  deleteShareLink,
   downloadOwnerFile,
   emptyTrash,
   enterDemoAccount,
@@ -70,6 +73,7 @@ import {
   updateFolder,
   updatePreferences,
   updateProfile,
+  updateShareLink,
   uploadCloudFile,
 } from './services/cloudApi';
 import { AuthScreen } from './components/AuthScreen';
@@ -93,9 +97,11 @@ import {
 import { SettingsView } from './components/SettingsView';
 import {
   CommandPaletteModal,
+  exportCatalogCsv,
   exportCatalogJson,
   VaultDiagnosticsModal,
 } from './components/FloatingTools';
+import { ToolsSuiteModal, type ToolsTab } from './components/ToolsSuiteModal';
 
 interface UploadTask {
   id: string;
@@ -151,9 +157,14 @@ export default function App() {
   const [showSortMenu, setShowSortMenu] = useState(false);
   const [showToolsMenu, setShowToolsMenu] = useState(false);
   const [showAccountMenu, setShowAccountMenu] = useState(false);
+  const [showMenuBubble, setShowMenuBubble] = useState(false);
   const [showCreateSheet, setShowCreateSheet] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const [toolsSuite, setToolsSuite] = useState<{ open: boolean; tab: ToolsTab }>({
+    open: false,
+    tab: 'organize',
+  });
 
   const [folderModal, setFolderModal] = useState<{
     open: boolean;
@@ -199,6 +210,7 @@ export default function App() {
     setShowSortMenu(false);
     setShowToolsMenu(false);
     setShowAccountMenu(false);
+    setShowMenuBubble(false);
   }, []);
 
   // Listen for hash changes (#/share/:token)
@@ -231,6 +243,7 @@ export default function App() {
         setShowCreateSheet(false);
         setCommandPaletteOpen(false);
         setDiagnosticsOpen(false);
+        setToolsSuite((prev) => ({ ...prev, open: false }));
         if (!isTyping) {
           setSelectedFileIds(new Set());
           setSelectedFolderIds(new Set());
@@ -244,6 +257,17 @@ export default function App() {
       } else if (e.key.toLowerCase() === 'u') {
         e.preventDefault();
         fileInputRef.current?.click();
+      } else if (e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        closeAllMenus();
+        setToolsSuite({ open: true, tab: 'organize' });
+      } else if (e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        setShowViewMenu(false);
+        setShowSortMenu(false);
+        setShowToolsMenu(false);
+        setShowAccountMenu(false);
+        setShowMenuBubble((v) => !v);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -450,6 +474,11 @@ export default function App() {
     showToast('Catálogo exportado com segurança.');
   }, [user, allFolders, allFiles, allShares, showToast]);
 
+  const handleExportCsv = useCallback(() => {
+    exportCatalogCsv({ folders: allFolders, files: allFiles });
+    showToast('Relatório CSV exportado.');
+  }, [allFolders, allFiles, showToast]);
+
   const handleSelectAllVisible = () => {
     const totalVisible = visibleData.folders.length + visibleData.files.length;
     const totalSelected = selectedFolderIds.size + selectedFileIds.size;
@@ -494,34 +523,67 @@ export default function App() {
   }
 
   const prefs = user.preferences;
-  const compactSidebar = prefs.compactSidebar;
   const selectionCount = selectedFileIds.size + selectedFolderIds.size;
   const CurrentViewIcon = viewModeIcon(viewMode);
   const currentViewMeta = VIEW_MODE_OPTIONS.find((v) => v.id === viewMode)!;
 
-  const navItems: Array<{
-    id: CloudSection;
-    label: string;
-    icon: React.ComponentType<{ size?: number }>;
-    badge?: number;
+  const navGroups: Array<{
+    title: string;
+    items: Array<{
+      id: CloudSection;
+      label: string;
+      icon: React.ComponentType<{ size?: number }>;
+      badge?: number;
+    }>;
   }> = [
-    { id: 'drive', label: 'Meu Drive', icon: Cloud },
-    { id: 'recent', label: 'Recentes', icon: Clock },
-    { id: 'starred', label: 'Favoritos', icon: Star },
-    { id: 'shared', label: 'Compartilhados', icon: Share2, badge: summary?.shareCount },
-    { id: 'activity', label: 'Acessos', icon: Activity },
-    { id: 'storage', label: 'Armazenamento', icon: HardDrive },
-    { id: 'trash', label: 'Lixeira', icon: Trash2, badge: summary?.trashCount },
-    { id: 'settings', label: 'Configurações', icon: Settings },
+    {
+      title: 'Espaço',
+      items: [
+        { id: 'drive', label: 'Meu Drive', icon: Cloud },
+        { id: 'recent', label: 'Recentes', icon: Clock },
+        { id: 'starred', label: 'Favoritos', icon: Star },
+      ],
+    },
+    {
+      title: 'Envios',
+      items: [
+        { id: 'shared', label: 'Compartilhados', icon: Share2, badge: summary?.shareCount },
+        { id: 'activity', label: 'Acessos', icon: Activity },
+      ],
+    },
+    {
+      title: 'Sistema',
+      items: [
+        { id: 'storage', label: 'Armazenamento', icon: HardDrive },
+        { id: 'trash', label: 'Lixeira', icon: Trash2, badge: summary?.trashCount },
+      ],
+    },
   ];
 
   const isFileBrowseSection = ['drive', 'recent', 'starred', 'trash'].includes(section);
   const isDark = prefs.theme === 'dark' || prefs.theme === 'amoled';
   const hasActiveFilter = categoryFilter !== 'all' || searchQuery.trim().length > 0;
 
+  const activeSectionLabel =
+    section === 'drive'
+      ? 'Meu Drive'
+      : section === 'recent'
+      ? 'Recentes'
+      : section === 'starred'
+      ? 'Favoritos'
+      : section === 'shared'
+      ? 'Compartilhados'
+      : section === 'activity'
+      ? 'Acessos'
+      : section === 'storage'
+      ? 'Espaço'
+      : section === 'trash'
+      ? 'Lixeira'
+      : 'Configurações';
+
   return (
     <div
-      className="min-h-dvh w-full flex gap-3 p-0 md:p-3.5"
+      className="min-h-dvh w-full flex flex-col"
       style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('Files')) {
@@ -567,192 +629,229 @@ export default function App() {
         </div>
       )}
 
-      {/* ================= DESKTOP FLOATING SIDEBAR ================= */}
-      <aside
-        className={`hidden md:flex flex-col shrink-0 sticky top-3.5 h-[calc(100dvh-28px)] rounded-3xl floating-panel transition-[width] duration-200 ${
-          compactSidebar ? 'w-[72px] px-2.5' : 'w-[236px] px-3.5'
-        } py-4`}
-      >
-        {/* Brand + Collapse Toggle */}
-        <div className={`flex items-center mb-5 h-10 ${compactSidebar ? 'justify-center' : 'justify-between px-1.5'}`}>
+      {/* Mobile soft scrim when Menu Bubble is open */}
+      {showMenuBubble && (
+        <div
+          className="md:hidden fixed inset-0 z-30 bg-black/25 backdrop-blur-[1px] animate-fade-in"
+          onClick={() => setShowMenuBubble(false)}
+          aria-hidden="true"
+        />
+      )}
+
+      {/* ================= AIRY FLOATING TOP ROW (3 CALM BUBBLES) ================= */}
+      {/* Mobile sticky height: top-2.5 (10px) + h-[44px] = 54px */}
+      <header className="sticky top-2.5 md:top-5 z-40 w-full max-w-[1200px] mx-auto px-3 sm:px-6 md:px-10 flex items-center justify-between gap-2.5 md:gap-4 shrink-0 pointer-events-none">
+        {/* LEFT BUBBLE: Compact Expandable Navigation Menu Bubble */}
+        <div className="relative shrink-0 pointer-events-auto" onClick={(e) => e.stopPropagation()}>
           <button
             type="button"
             onClick={() => {
-              setSection('drive');
-              setCurrentFolderId(null);
-              clearSelection();
+              const next = !showMenuBubble;
+              closeAllMenus();
+              setShowMenuBubble(next);
             }}
-            className="flex items-center gap-2.5 min-w-0"
-            title="Pappo Cloud"
+            aria-label={showMenuBubble ? 'Fechar menu' : 'Abrir menu'}
+            aria-expanded={showMenuBubble}
+            title="Menu (M)"
+            className="h-[44px] pl-1.5 pr-1.5 md:pr-3.5 rounded-full floating-bubble flex items-center gap-2 transition-all active:scale-95 hover:border-[var(--border-strong)]"
+            style={{
+              borderColor: showMenuBubble ? 'var(--accent)' : undefined,
+            }}
           >
-            <div className="w-8 h-8 rounded-xl btn-accent flex items-center justify-center shrink-0 shadow-sm">
-              <Cloud size={17} strokeWidth={2.2} />
-            </div>
-            {!compactSidebar && (
-              <span className="text-[15px] font-bold tracking-tight whitespace-nowrap truncate">
-                Pappo Cloud
-              </span>
-            )}
+            <span className="w-8 h-8 rounded-full btn-accent flex items-center justify-center shrink-0 shadow-sm">
+              <Cloud size={15} strokeWidth={2.2} />
+            </span>
+            <span
+              className="hidden md:inline text-[13px] font-semibold whitespace-nowrap tracking-tight"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              {activeSectionLabel}
+            </span>
+            <ChevronDown
+              size={14}
+              className={`hidden md:block transition-transform duration-200 ${
+                showMenuBubble ? 'rotate-180' : ''
+              }`}
+              style={{ color: 'var(--text-muted)' }}
+            />
           </button>
 
-          {!compactSidebar && (
-            <button
-              type="button"
-              onClick={() => void handleUpdatePreferences({ compactSidebar: true })}
-              aria-label="Recolher menu lateral"
-              title="Recolher menu"
-              className="w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] transition-colors"
-              style={{ color: 'var(--text-muted)' }}
+          {showMenuBubble && (
+            <div
+              role="dialog"
+              aria-label="Menu de navegação"
+              className="fixed md:absolute left-3 right-3 sm:right-auto sm:left-0 top-[62px] md:top-[54px] z-50 sm:w-[276px] rounded-[28px] floating-popover p-3 space-y-2.5 animate-bubble-open"
             >
-              <PanelLeftClose size={15} />
-            </button>
+              {/* Bubble Header */}
+              <div className="flex items-center justify-between px-2 pt-0.5 pb-1">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-[14px] font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+                    Pappo Cloud
+                  </span>
+                  <kbd
+                    className="hidden md:inline text-[10px] font-mono px-1.5 py-0.5 rounded-md"
+                    style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-muted)' }}
+                  >
+                    M
+                  </kbd>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowMenuBubble(false)}
+                  aria-label="Fechar menu"
+                  className="w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] transition-colors"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <X size={14} />
+                </button>
+              </div>
+
+              {/* Semantic Navigation Groups */}
+              <nav className="space-y-3 max-h-[60vh] overflow-y-auto no-scrollbar" aria-label="Navegação principal">
+                {navGroups.map((group) => (
+                  <div key={group.title} className="space-y-0.5">
+                    <p
+                      className="px-3 pb-1 text-[10px] font-bold uppercase tracking-wider"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      {group.title}
+                    </p>
+                    {group.items.map((item) => {
+                      const Icon = item.icon;
+                      const active = section === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            setSection(item.id);
+                            clearSelection();
+                            setShowMenuBubble(false);
+                          }}
+                          className={`w-full h-10 px-3 rounded-2xl flex items-center justify-between gap-2 text-[13px] transition-all ${
+                            active ? 'font-semibold' : 'font-medium hover:bg-[var(--bg-hover)]'
+                          }`}
+                          style={{
+                            backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
+                            color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                          }}
+                        >
+                          <span className="flex items-center gap-2.5 min-w-0">
+                            <Icon size={16} />
+                            <span className="truncate whitespace-nowrap">{item.label}</span>
+                          </span>
+                          {item.badge !== undefined && item.badge > 0 && (
+                            <span
+                              className="text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded-full"
+                              style={{
+                                backgroundColor: active ? 'var(--bg-surface)' : 'var(--bg-subtle)',
+                                color: active ? 'var(--accent)' : 'var(--text-muted)',
+                              }}
+                            >
+                              {item.badge}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))}
+              </nav>
+
+              {/* Bubble Footer: Settings + Compact Integrity Pill + Mobile Theme */}
+              <div className="pt-2 space-y-1.5" style={{ borderTop: '1px solid var(--border-color)' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSection('settings');
+                    clearSelection();
+                    setShowMenuBubble(false);
+                  }}
+                  className={`w-full h-10 px-3 rounded-2xl flex items-center gap-2.5 text-[13px] transition-all ${
+                    section === 'settings' ? 'font-semibold' : 'font-medium hover:bg-[var(--bg-hover)]'
+                  }`}
+                  style={{
+                    backgroundColor: section === 'settings' ? 'var(--accent-soft)' : 'transparent',
+                    color: section === 'settings' ? 'var(--accent)' : 'var(--text-secondary)',
+                  }}
+                >
+                  <Settings size={16} />
+                  <span>Configurações</span>
+                </button>
+
+                <div className="flex items-center gap-1.5">
+                  {summary && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMenuBubble(false);
+                        setToolsSuite({ open: true, tab: 'data' });
+                      }}
+                      className="flex-1 h-9 px-3 rounded-full flex items-center justify-between gap-2 text-[11px] hover:bg-[var(--bg-hover)] transition-colors"
+                      style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
+                      title="Abrir verificação e dados"
+                    >
+                      <span className="flex items-center gap-1.5 font-semibold truncate">
+                        <ShieldCheck size={13} className="text-emerald-600 shrink-0" />
+                        <span>Cofre íntegro</span>
+                      </span>
+                      <span className="font-mono tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                        {summary.usedPercent}%
+                      </span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => void handleUpdatePreferences({ theme: isDark ? 'light' : 'dark' })}
+                    aria-label={isDark ? 'Mudar para tema claro' : 'Mudar para tema escuro'}
+                    className="md:hidden w-9 h-9 rounded-full flex items-center justify-center shrink-0 hover:bg-[var(--bg-hover)] transition-colors"
+                    style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
+                  >
+                    {isDark ? <Sun size={15} /> : <Moon size={15} />}
+                  </button>
+                </div>
+              </div>
+            </div>
           )}
         </div>
 
-        {/* Navigation Links ONLY — no duplicate upload CTA */}
-        <nav className="flex-1 space-y-1 overflow-y-auto no-scrollbar" aria-label="Navegação principal">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = section === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
-                  setSection(item.id);
-                  clearSelection();
-                }}
-                title={item.label}
-                className={`w-full h-10 rounded-2xl flex items-center gap-3 text-[13px] font-medium transition-all ${
-                  compactSidebar ? 'justify-center px-0' : 'px-3 justify-between'
-                } ${active ? 'shadow-sm font-semibold' : 'hover:bg-[var(--bg-hover)]'}`}
-                style={{
-                  backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
-                  color: active ? 'var(--accent)' : 'var(--text-secondary)',
-                }}
-              >
-                <span className="flex items-center gap-3 min-w-0">
-                  <Icon size={17} />
-                  {!compactSidebar && <span className="truncate whitespace-nowrap">{item.label}</span>}
-                </span>
-                {!compactSidebar && item.badge !== undefined && item.badge > 0 && (
-                  <span
-                    className="text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded-full"
-                    style={{
-                      backgroundColor: active ? 'var(--bg-surface)' : 'var(--bg-subtle)',
-                      color: active ? 'var(--accent)' : 'var(--text-muted)',
-                    }}
-                  >
-                    {item.badge}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* Bottom Storage Card or Expand Toggle */}
-        {compactSidebar ? (
-          <button
-            type="button"
-            onClick={() => void handleUpdatePreferences({ compactSidebar: false })}
-            aria-label="Expandir menu lateral"
-            title="Expandir menu"
-            className="mt-3 w-10 h-10 mx-auto rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] transition-colors"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            <PanelLeftOpen size={17} />
-          </button>
-        ) : (
-          summary && (
+        {/* CENTER BUBBLE: Airy Minimal Search Pill */}
+        <div className="flex-1 max-w-[380px] mx-auto pointer-events-auto">
+          <div className="relative h-[44px] rounded-full floating-bubble flex items-center">
+            <Search
+              size={15}
+              className="absolute left-3.5 pointer-events-none"
+              style={{ color: 'var(--text-muted)' }}
+            />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Buscar..."
+              aria-label="Buscar arquivos e pastas"
+              className="w-full h-full pl-10 pr-3.5 md:pr-14 rounded-full bg-transparent text-sm outline-none"
+              style={{ color: 'var(--text-primary)' }}
+            />
             <button
               type="button"
-              onClick={() => setDiagnosticsOpen(true)}
-              className="mt-3 p-3 rounded-2xl text-left transition-colors hover:bg-[var(--bg-hover)]"
-              style={{ backgroundColor: 'var(--bg-subtle)' }}
-              title="Abrir resumo e integridade"
-            >
-              <div className="flex items-center justify-between text-xs mb-1.5">
-                <span className="font-semibold flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
-                  <ShieldCheck size={13} className="text-emerald-600" />
-                  Cofre íntegro
-                </span>
-                <span className="font-mono tabular-nums text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  {summary.usedPercent}%
-                </span>
-              </div>
-              <div className="h-1.5 w-full rounded-full overflow-hidden bg-black/10 dark:bg-white/10">
-                <div
-                  className="h-full rounded-full transition-all"
-                  style={{
-                    width: `${Math.max(3, summary.usedPercent)}%`,
-                    backgroundColor: 'var(--accent)',
-                  }}
-                />
-              </div>
-              <p className="text-[11px] font-mono tabular-nums mt-1.5" style={{ color: 'var(--text-muted)' }}>
-                {formatBytes(summary.usedBytes)} / {formatBytes(summary.quotaBytes)}
-              </p>
-            </button>
-          )
-        )}
-      </aside>
-
-      {/* ================= MAIN FLOATING COLUMN ================= */}
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* FLOATING TOP BAR PILL (mobile: 46px + 8px top margin = 54px) */}
-        <header className="sticky top-2 md:top-3.5 z-30 mx-2.5 md:mx-0 h-[46px] md:h-[54px] px-2.5 md:px-3.5 rounded-full floating-panel flex items-center justify-between gap-2 shrink-0">
-          {/* Left: Mobile Logo + Search */}
-          <div className="flex items-center gap-2 flex-1 min-w-0">
-            <button
-              type="button"
-              onClick={() => {
-                setSection('drive');
-                setCurrentFolderId(null);
+              onClick={() => setCommandPaletteOpen(true)}
+              aria-label="Abrir busca e comandos rápidos"
+              title="Comandos rápidos (Ctrl+K)"
+              className="hidden md:flex absolute right-2 h-6 px-2 rounded-full items-center text-[10px] font-mono font-semibold hover:bg-[var(--bg-hover)] transition-colors"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                color: 'var(--text-muted)',
               }}
-              aria-label="Ir para Meu Drive"
-              className="md:hidden w-8 h-8 rounded-full btn-accent flex items-center justify-center shrink-0"
             >
-              <Cloud size={15} />
+              ⌘K
             </button>
-
-            <div className="relative flex-1 max-w-md flex items-center">
-              <Search
-                size={15}
-                className="absolute left-3 pointer-events-none"
-                style={{ color: 'var(--text-muted)' }}
-              />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Buscar..."
-                aria-label="Buscar arquivos e pastas"
-                className="w-full h-8 md:h-9 pl-9 pr-3 md:pr-14 rounded-full text-sm outline-none"
-                style={{
-                  backgroundColor: 'var(--bg-subtle)',
-                  color: 'var(--text-primary)',
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => setCommandPaletteOpen(true)}
-                aria-label="Abrir busca e comandos rápidos"
-                title="Comandos rápidos (Ctrl+K)"
-                className="hidden md:flex absolute right-1.5 h-6 px-2 rounded-full items-center text-[10px] font-mono font-semibold hover:bg-[var(--bg-hover)] transition-colors"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  color: 'var(--text-muted)',
-                  border: '1px solid var(--border-color)',
-                }}
-              >
-                ⌘K
-              </button>
-            </div>
           </div>
+        </div>
 
-          {/* Right: Theme + Floating Account Menu (distinct from Settings tab!) */}
-          <div className="flex items-center gap-1 shrink-0">
+        {/* RIGHT BUBBLE: Theme (desktop) + Avatar Pill */}
+        <div className="relative shrink-0 pointer-events-auto" onClick={(e) => e.stopPropagation()}>
+          <div className="h-[44px] p-1 rounded-full floating-bubble flex items-center gap-0.5">
             <button
               type="button"
               onClick={() =>
@@ -760,93 +859,93 @@ export default function App() {
               }
               aria-label={isDark ? 'Mudar para tema claro' : 'Mudar para tema escuro'}
               title={isDark ? 'Tema claro' : 'Tema escuro'}
-              className="w-8 h-8 md:w-9 md:h-9 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] transition-colors"
+              className="hidden md:flex w-8 h-8 rounded-full items-center justify-center hover:bg-[var(--bg-hover)] transition-colors"
               style={{ color: 'var(--text-secondary)' }}
             >
-              {isDark ? <Sun size={17} /> : <Moon size={17} />}
+              {isDark ? <Sun size={16} /> : <Moon size={16} />}
             </button>
 
-            <div className="relative" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !showAccountMenu;
+                closeAllMenus();
+                setShowAccountMenu(next);
+              }}
+              aria-label="Menu da conta"
+              title={user.name}
+              className="flex items-center gap-2 pr-0 md:pr-2.5 h-8 rounded-full hover:bg-[var(--bg-hover)] transition-colors shrink-0"
+            >
+              <div
+                className="w-8 h-8 rounded-full overflow-hidden flex items-center justify-center text-white text-xs font-bold shrink-0"
+                style={{ backgroundColor: prefs.accentColor || user.accentColor || '#2563EB' }}
+              >
+                {user.avatarUrl ? (
+                  <img
+                    src={user.avatarUrl}
+                    alt={user.name}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  user.name.slice(0, 1).toUpperCase()
+                )}
+              </div>
+              <span
+                className="hidden md:inline text-xs font-semibold max-w-[96px] truncate"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                {user.name.split(' ')[0]}
+              </span>
+            </button>
+          </div>
+
+          {showAccountMenu && (
+            <div className="absolute right-0 top-[54px] z-50 w-60 rounded-[24px] floating-popover p-2 animate-fade-in">
+              <div className="px-3 py-2.5">
+                <p className="text-sm font-bold truncate" style={{ color: 'var(--text-primary)' }}>
+                  {user.name}
+                </p>
+                <p className="text-[11px] font-mono truncate" style={{ color: 'var(--text-muted)' }}>
+                  @{user.handle}
+                </p>
+                {summary && (
+                  <div className="mt-2.5 space-y-1">
+                    <div className="flex justify-between text-[10px] font-mono" style={{ color: 'var(--text-muted)' }}>
+                      <span>{formatBytes(summary.usedBytes)}</span>
+                      <span>{summary.usedPercent}%</span>
+                    </div>
+                    <div className="h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--bg-subtle)' }}>
+                      <div
+                        className="h-full rounded-full"
+                        style={{ width: `${Math.max(4, summary.usedPercent)}%`, backgroundColor: 'var(--accent)' }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+              <div className="h-px my-1" style={{ backgroundColor: 'var(--border-color)' }} />
               <button
                 type="button"
-                onClick={() => {
-                  const next = !showAccountMenu;
+                onClick={async () => {
                   closeAllMenus();
-                  setShowAccountMenu(next);
+                  await logoutAccount();
+                  setUser(null);
+                  setOverview(null);
                 }}
-                aria-label="Menu da conta"
-                title={user.name}
-                className="flex items-center gap-2 pl-0.5 pr-0.5 md:pr-2.5 h-8 md:h-9 rounded-full hover:bg-[var(--bg-hover)] transition-colors shrink-0"
+                className="w-full h-9 px-3 rounded-2xl text-xs font-semibold flex items-center gap-2.5 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
               >
-                <div
-                  className="w-7 h-7 md:w-8 md:h-8 rounded-full overflow-hidden flex items-center justify-center text-white text-xs font-bold shrink-0"
-                  style={{ backgroundColor: prefs.accentColor || user.accentColor || '#2563EB' }}
-                >
-                  {user.avatarUrl ? (
-                    <img
-                      src={user.avatarUrl}
-                      alt={user.name}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    user.name.slice(0, 1).toUpperCase()
-                  )}
-                </div>
-                <span
-                  className="hidden md:inline text-xs font-semibold max-w-[110px] truncate"
-                  style={{ color: 'var(--text-primary)' }}
-                >
-                  {user.name.split(' ')[0]}
-                </span>
+                <LogOut size={15} />
+                <span>Sair da conta</span>
               </button>
-
-              {showAccountMenu && (
-                <div className="absolute right-0 top-12 z-40 w-60 rounded-3xl floating-popover p-2 animate-fade-in">
-                  <div className="px-3 py-2.5">
-                    <p className="text-sm font-bold truncate" style={{ color: 'var(--text-primary)' }}>
-                      {user.name}
-                    </p>
-                    <p className="text-[11px] font-mono truncate" style={{ color: 'var(--text-muted)' }}>
-                      @{user.handle}
-                    </p>
-                    {summary && (
-                      <div className="mt-2.5 space-y-1">
-                        <div className="flex justify-between text-[10px] font-mono" style={{ color: 'var(--text-muted)' }}>
-                          <span>{formatBytes(summary.usedBytes)}</span>
-                          <span>{summary.usedPercent}%</span>
-                        </div>
-                        <div className="h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--bg-subtle)' }}>
-                          <div
-                            className="h-full rounded-full"
-                            style={{ width: `${Math.max(4, summary.usedPercent)}%`, backgroundColor: 'var(--accent)' }}
-                          />
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                  <div className="h-px my-1" style={{ backgroundColor: 'var(--border-color)' }} />
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      closeAllMenus();
-                      await logoutAccount();
-                      setUser(null);
-                      setOverview(null);
-                    }}
-                    className="w-full h-9 px-3 rounded-2xl text-xs font-semibold flex items-center gap-2.5 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
-                  >
-                    <LogOut size={15} />
-                    <span>Sair da conta</span>
-                  </button>
-                </div>
-              )}
             </div>
-          </div>
-        </header>
+          )}
+        </div>
+      </header>
 
-        {/* Scrollable Content */}
-        <main className="flex-1 px-3 md:px-2 pt-4 pb-24 md:pb-24 max-w-[1440px] w-full mx-auto space-y-4">
+      {/* ================= AIRY SCROLLABLE CONTENT WITH BREATHING ROOM ================= */}
+      <div className="flex-1 flex flex-col min-w-0">
+        <main className="flex-1 px-4 sm:px-6 md:px-10 pt-6 md:pt-9 pb-28 md:pb-32 max-w-[1200px] w-full mx-auto space-y-6 md:space-y-7">
           {section === 'shared' ? (
             <SharedLinksView
               shares={allShares}
@@ -866,6 +965,9 @@ export default function App() {
               onUserUpdated={setUser}
               onUpdatePreferences={handleUpdatePreferences}
               onPickAvatarFile={(file) => setAvatarCropFile(file)}
+              onExportJson={handleExportCatalog}
+              onExportCsv={handleExportCsv}
+              onOpenTools={(tab) => setToolsSuite({ open: true, tab: tab || 'cleanup' })}
               onLogout={async () => {
                 await logoutAccount();
                 setUser(null);
@@ -874,14 +976,14 @@ export default function App() {
             />
           ) : (
             <>
-              {/* Clean Single-Row Workspace Header (NO duplicate Nova pasta / Nova nota / Enviar!) */}
-              <div className="flex items-center justify-between gap-2">
+              {/* Calm Single-Row Workspace Header */}
+              <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-1 overflow-x-auto no-scrollbar min-w-0">
                   {section === 'drive' ? (
                     breadcrumbs.map((crumb, idx) => (
                       <React.Fragment key={crumb.id || 'root'}>
                         {idx > 0 && (
-                          <ChevronRight size={15} style={{ color: 'var(--text-muted)' }} className="shrink-0" />
+                          <ChevronRight size={16} style={{ color: 'var(--text-muted)' }} className="shrink-0" />
                         )}
                         <button
                           type="button"
@@ -889,8 +991,8 @@ export default function App() {
                             setCurrentFolderId(crumb.id);
                             clearSelection();
                           }}
-                          className={`px-1 sm:px-2 py-1 rounded-xl text-lg sm:text-xl font-bold whitespace-nowrap transition-colors hover:bg-[var(--bg-hover)] ${
-                            idx === breadcrumbs.length - 1 ? '' : 'opacity-60 font-semibold'
+                          className={`px-1 sm:px-1.5 py-1 rounded-xl text-2xl sm:text-[28px] tracking-tight whitespace-nowrap transition-colors hover:bg-[var(--bg-hover)] ${
+                            idx === breadcrumbs.length - 1 ? 'font-bold' : 'opacity-50 font-semibold'
                           }`}
                           style={{ color: 'var(--text-primary)' }}
                         >
@@ -899,7 +1001,7 @@ export default function App() {
                       </React.Fragment>
                     ))
                   ) : (
-                    <h1 className="text-lg sm:text-xl font-bold tracking-tight whitespace-nowrap" style={{ color: 'var(--text-primary)' }}>
+                    <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight whitespace-nowrap" style={{ color: 'var(--text-primary)' }}>
                       {section === 'recent'
                         ? 'Recentes'
                         : section === 'starred'
@@ -1044,9 +1146,9 @@ export default function App() {
                 </div>
               </div>
 
-              {/* Floating Category Quick-Filter Bar + Clear Filter */}
+              {/* Airy Category Quick-Filter Bar + Clear Filter */}
               {isFileBrowseSection && section !== 'trash' && (
-                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
                   {(
                     [
                       { id: 'all', label: 'Todos' },
@@ -1066,13 +1168,12 @@ export default function App() {
                         key={item.id}
                         type="button"
                         onClick={() => setCategoryFilter(item.id)}
-                        className={`h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition-all ${
-                          active ? 'shadow-sm' : 'floating-panel hover:bg-[var(--bg-hover)]'
+                        className={`h-8 px-3.5 rounded-full text-xs font-medium whitespace-nowrap shrink-0 transition-all ${
+                          active ? 'font-semibold shadow-sm' : 'hover:bg-[var(--bg-hover)]'
                         }`}
                         style={{
-                          backgroundColor: active ? 'var(--accent)' : undefined,
+                          backgroundColor: active ? 'var(--accent)' : 'var(--bg-subtle)',
                           color: active ? '#FFFFFF' : 'var(--text-secondary)',
-                          borderColor: active ? 'transparent' : undefined,
                         }}
                       >
                         {item.label}
@@ -1100,7 +1201,7 @@ export default function App() {
               {isFileBrowseSection &&
               visibleData.folders.length === 0 &&
               visibleData.files.length === 0 ? (
-                <div className="floating-panel rounded-3xl p-12 text-center space-y-3">
+                <div className="floating-panel rounded-[28px] p-14 md:p-20 text-center space-y-4">
                   <div
                     className="w-14 h-14 rounded-2xl mx-auto flex items-center justify-center"
                     style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
@@ -1334,7 +1435,7 @@ export default function App() {
       {/* ZERO duplicated buttons: Upload, New Folder, New Note & Tools live EXCLUSIVELY here */}
       <div
         aria-label="Barra flutuante de criação e ferramentas"
-        className="hidden md:flex fixed bottom-5 left-1/2 -translate-x-1/2 z-30 items-center gap-1 p-1.5 rounded-full floating-dock"
+        className="hidden md:flex fixed bottom-6 left-1/2 -translate-x-1/2 z-30 items-center gap-1.5 p-1.5 rounded-full floating-dock"
       >
         <button
           type="button"
@@ -1393,39 +1494,71 @@ export default function App() {
 
           {showToolsMenu && (
             <div className="absolute right-0 bottom-14 z-40 w-64 rounded-3xl floating-popover p-2 space-y-0.5 animate-sheet-up">
+              <p
+                className="px-3 pt-1.5 pb-1 text-[10px] font-bold uppercase tracking-wider"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                Ações rápidas
+              </p>
               <ToolMenuItem
-                icon={Search}
-                label="Busca e comandos rápidos"
-                shortcut="⌘K"
+                icon={FolderKanban}
+                label="Auto-organizar por tipo"
                 onClick={() => {
                   setShowToolsMenu(false);
-                  setCommandPaletteOpen(true);
+                  setToolsSuite({ open: true, tab: 'organize' });
+                }}
+              />
+              <ToolMenuItem
+                icon={Replace}
+                label="Renomear em lote"
+                onClick={() => {
+                  setShowToolsMenu(false);
+                  setToolsSuite({ open: true, tab: 'batch' });
+                }}
+              />
+              <ToolMenuItem
+                icon={Copy}
+                label="Duplicados e limpeza"
+                onClick={() => {
+                  setShowToolsMenu(false);
+                  setToolsSuite({ open: true, tab: 'cleanup' });
+                }}
+              />
+              <ToolMenuItem
+                icon={Share2}
+                label="Saúde dos links"
+                onClick={() => {
+                  setShowToolsMenu(false);
+                  setToolsSuite({ open: true, tab: 'links' });
                 }}
               />
               {isFileBrowseSection && (
                 <ToolMenuItem
                   icon={CheckSquare}
-                  label="Selecionar tudo nesta tela"
+                  label="Selecionar tudo na tela"
                   onClick={() => {
                     setShowToolsMenu(false);
                     handleSelectAllVisible();
                   }}
                 />
               )}
+              <div className="h-px my-1" style={{ backgroundColor: 'var(--border-color)' }} />
               <ToolMenuItem
-                icon={ShieldCheck}
-                label="Resumo e integridade"
+                icon={Sparkles}
+                label="Central de Ferramentas"
+                shortcut="T"
                 onClick={() => {
                   setShowToolsMenu(false);
-                  setDiagnosticsOpen(true);
+                  setToolsSuite({ open: true, tab: 'organize' });
                 }}
               />
               <ToolMenuItem
-                icon={Download}
-                label="Exportar catálogo (.json)"
+                icon={Search}
+                label="Busca rápida"
+                shortcut="⌘K"
                 onClick={() => {
                   setShowToolsMenu(false);
-                  handleExportCatalog();
+                  setCommandPaletteOpen(true);
                 }}
               />
             </div>
@@ -1437,7 +1570,7 @@ export default function App() {
       {/* Combined mobile chrome: (8 + 46 = 54px) + (10 + 58 = 68px) = 122px (14.4% of 844px <= 15%) */}
       <nav
         aria-label="Navegação móvel"
-        className="md:hidden fixed bottom-2.5 left-3 right-3 z-40 h-[58px] px-1.5 rounded-full floating-dock grid grid-cols-5 items-center"
+        className="md:hidden fixed bottom-2.5 left-4 right-4 z-40 h-[58px] px-2 rounded-full floating-dock grid grid-cols-5 items-center"
       >
         <MobileTab
           icon={Cloud}
@@ -1562,6 +1695,30 @@ export default function App() {
             {/* Useful floating tools */}
             <div className="space-y-1 pt-1" style={{ borderTop: '1px solid var(--border-color)' }}>
               <ToolMenuItem
+                icon={FolderKanban}
+                label="Auto-organizar arquivos por tipo"
+                onClick={() => {
+                  setShowCreateSheet(false);
+                  setToolsSuite({ open: true, tab: 'organize' });
+                }}
+              />
+              <ToolMenuItem
+                icon={Replace}
+                label="Renomear arquivos em lote"
+                onClick={() => {
+                  setShowCreateSheet(false);
+                  setToolsSuite({ open: true, tab: 'batch' });
+                }}
+              />
+              <ToolMenuItem
+                icon={Copy}
+                label="Detector de duplicados e limpeza"
+                onClick={() => {
+                  setShowCreateSheet(false);
+                  setToolsSuite({ open: true, tab: 'cleanup' });
+                }}
+              />
+              <ToolMenuItem
                 icon={Search}
                 label="Busca rápida de arquivos e comandos"
                 onClick={() => {
@@ -1569,30 +1726,12 @@ export default function App() {
                   setCommandPaletteOpen(true);
                 }}
               />
-              {isFileBrowseSection && (
-                <ToolMenuItem
-                  icon={CheckSquare}
-                  label="Selecionar todos os itens visíveis"
-                  onClick={() => {
-                    setShowCreateSheet(false);
-                    handleSelectAllVisible();
-                  }}
-                />
-              )}
               <ToolMenuItem
-                icon={ShieldCheck}
-                label="Resumo e integridade do cofre"
+                icon={Sparkles}
+                label="Abrir Central de Ferramentas"
                 onClick={() => {
                   setShowCreateSheet(false);
-                  setDiagnosticsOpen(true);
-                }}
-              />
-              <ToolMenuItem
-                icon={Download}
-                label="Exportar catálogo (.json)"
-                onClick={() => {
-                  setShowCreateSheet(false);
-                  handleExportCatalog();
+                  setToolsSuite({ open: true, tab: 'data' });
                 }}
               />
             </div>
@@ -1677,6 +1816,56 @@ export default function App() {
         onClose={() => setDiagnosticsOpen(false)}
         onOpenSection={(sec) => setSection(sec)}
         onExportCatalog={handleExportCatalog}
+      />
+
+      <ToolsSuiteModal
+        open={toolsSuite.open}
+        initialTab={toolsSuite.tab}
+        folders={allFolders}
+        files={allFiles}
+        shares={allShares}
+        currentFolderId={section === 'drive' ? currentFolderId : null}
+        selectedFileIds={selectedFileIds}
+        visibleFiles={visibleData.files}
+        visibleFolders={visibleData.folders}
+        summary={summary}
+        onClose={() => setToolsSuite((prev) => ({ ...prev, open: false }))}
+        onOpenFile={(file) => setPreviewFile(file)}
+        onNavigateSection={(sec) => {
+          setSection(sec);
+          clearSelection();
+        }}
+        onSelectIds={(folderIds, fileIds) => {
+          setSelectedFolderIds(folderIds);
+          setSelectedFileIds(fileIds);
+        }}
+        onCreateFolder={createFolder}
+        onCreateNote={async (payload) => {
+          const isTxt = payload.name.toLowerCase().endsWith('.txt');
+          const cleanTitle = payload.name.replace(/\.(md|txt)$/i, '');
+          await createNote({
+            title: cleanTitle || payload.name,
+            format: isTxt ? 'txt' : 'md',
+            content: payload.content,
+            folderId: payload.folderId,
+          });
+        }}
+        onUpdateFile={async (id, patch) => {
+          await updateFileMeta(id, patch);
+        }}
+        onUpdateShare={async (id, patch) => {
+          await updateShareLink(id, patch);
+        }}
+        onDeleteShare={async (id) => {
+          await deleteShareLink(id);
+        }}
+        onEmptyTrash={async () => {
+          await emptyTrash();
+        }}
+        onExportJson={handleExportCatalog}
+        onExportCsv={handleExportCsv}
+        onRefresh={refreshOverview}
+        onToast={showToast}
       />
 
       <FolderCustomizerModal
