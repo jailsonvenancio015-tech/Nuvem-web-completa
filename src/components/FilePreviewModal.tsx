@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ArrowLeft,
   Check,
   Download,
   FileArchive,
@@ -96,9 +97,21 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
 
     return () => {
       active = false;
-      if (currentUrl) URL.revokeObjectURL(currentUrl);
+      if (currentUrl) {
+        const toRevoke = currentUrl;
+        setTimeout(() => URL.revokeObjectURL(toRevoke), 500);
+      }
     };
   }, [file?.id]);
+
+  useEffect(() => {
+    if (!file) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [file, onClose]);
 
   if (!file) return null;
 
@@ -138,15 +151,17 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
       aria-label={`Visualizando ${file.name}`}
     >
       {/* Top toolbar */}
-      <div className="h-14 px-3 sm:px-5 flex items-center justify-between gap-2 border-b border-white/10 shrink-0 pt-safe">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <div className="h-16 px-3 sm:px-5 flex items-center justify-between gap-2.5 border-b border-white/10 shrink-0 pt-safe">
+        <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
             onClick={onClose}
-            aria-label="Fechar visualização"
-            className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center hover:bg-white/10 transition-colors"
+            aria-label="Voltar"
+            title="Voltar (Esc)"
+            className="h-9 px-3 sm:px-3.5 rounded-full bg-white/12 hover:bg-white/22 border border-white/15 backdrop-blur-md text-white text-xs font-semibold flex items-center gap-1.5 shrink-0 active:scale-95 transition-all"
           >
-            <X size={20} />
+            <ArrowLeft size={15} />
+            <span>Voltar</span>
           </button>
           <div className="min-w-0">
             <h2 className="text-sm sm:text-base font-semibold truncate">{file.name}</h2>
@@ -156,13 +171,13 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           {isEditableText && (
             <button
               type="button"
               onClick={handleSaveText}
               disabled={savingText || !hasUnsaved}
-              className="h-9 px-3 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-45 bg-emerald-600 hover:bg-emerald-500 text-white whitespace-nowrap"
+              className="h-9 px-3.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-colors disabled:opacity-45 bg-emerald-600 hover:bg-emerald-500 text-white whitespace-nowrap"
             >
               {savedFlag ? <Check size={14} /> : <Save size={14} />}
               <span className="hidden sm:inline">
@@ -174,10 +189,10 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
             type="button"
             onClick={() => onToggleStar(file)}
             aria-label={file.starred ? 'Remover dos favoritos' : 'Favoritar arquivo'}
-            className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center hover:bg-white/10"
+            className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/12 transition-colors"
           >
             <Star
-              size={18}
+              size={17}
               className={file.starred ? 'fill-amber-400 text-amber-400' : 'text-white'}
             />
           </button>
@@ -185,9 +200,9 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
             type="button"
             onClick={() => onShare(file)}
             aria-label="Compartilhar arquivo"
-            className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center hover:bg-white/10"
+            className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/12 transition-colors"
           >
-            <Share2 size={18} />
+            <Share2 size={17} />
           </button>
           <button
             type="button"
@@ -197,17 +212,17 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
               if (next && !integrity) void handleVerifyIntegrity();
             }}
             aria-label="Detalhes e integridade"
-            className={`min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center transition-colors ${
-              showInfo ? 'bg-white/20 text-white' : 'hover:bg-white/10'
+            className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors ${
+              showInfo ? 'bg-white/20 text-white' : 'hover:bg-white/12'
             }`}
           >
-            <Info size={18} />
+            <Info size={17} />
           </button>
           <button
             type="button"
             onClick={() => void downloadOwnerFile(file)}
             aria-label="Baixar arquivo"
-            className="h-9 px-3 rounded-lg bg-white text-slate-900 hover:bg-slate-200 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap"
+            className="h-9 px-3.5 rounded-full bg-white text-slate-900 hover:bg-slate-200 text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap active:scale-95 transition-all"
           >
             <Download size={15} />
             <span className="hidden sm:inline">Baixar</span>

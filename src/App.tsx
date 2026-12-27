@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   ArrowDownUp,
+  ArrowLeft,
   CheckSquare,
   ChevronDown,
   ChevronRight,
@@ -270,9 +271,31 @@ export default function App() {
         setShowMenuBubble((v) => !v);
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [user, shareToken, closeAllMenus]);
+    const onAltBack = (e: KeyboardEvent) => {
+      if (!e.altKey || e.key !== 'ArrowLeft') return;
+      const target = e.target as HTMLElement | null;
+      const typing =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+      if (typing) return;
+      if (section === 'drive' && currentFolderId !== null) {
+        e.preventDefault();
+        const current = (overview?.folders || []).find((f) => f.id === currentFolderId);
+        setCurrentFolderId(current?.parentId ?? null);
+        setSelectedFileIds(new Set());
+        setSelectedFolderIds(new Set());
+      }
+    };
+    const combined = (e: KeyboardEvent) => {
+      onKey(e);
+      onAltBack(e);
+    };
+    window.addEventListener('keydown', combined);
+    return () => window.removeEventListener('keydown', combined);
+  }, [user, shareToken, closeAllMenus, section, currentFolderId, overview]);
 
   // Apply theme, accent, density, font to <html>
   useEffect(() => {
@@ -978,36 +1001,74 @@ export default function App() {
             <>
               {/* Calm Single-Row Workspace Header */}
               <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-1 overflow-x-auto no-scrollbar min-w-0">
-                  {section === 'drive' ? (
-                    breadcrumbs.map((crumb, idx) => (
-                      <React.Fragment key={crumb.id || 'root'}>
-                        {idx > 0 && (
-                          <ChevronRight size={16} style={{ color: 'var(--text-muted)' }} className="shrink-0" />
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCurrentFolderId(crumb.id);
-                            clearSelection();
-                          }}
-                          className={`px-1 sm:px-1.5 py-1 rounded-xl text-2xl sm:text-[28px] tracking-tight whitespace-nowrap transition-colors hover:bg-[var(--bg-hover)] ${
-                            idx === breadcrumbs.length - 1 ? 'font-bold' : 'opacity-50 font-semibold'
-                          }`}
-                          style={{ color: 'var(--text-primary)' }}
-                        >
-                          {crumb.name}
-                        </button>
-                      </React.Fragment>
-                    ))
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar min-w-0">
+                  {section === 'drive' && currentFolderId !== null && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const parentId =
+                          breadcrumbs.length > 1
+                            ? breadcrumbs[breadcrumbs.length - 2].id
+                            : null;
+                        setCurrentFolderId(parentId);
+                        clearSelection();
+                      }}
+                      aria-label="Voltar para pasta anterior"
+                      title={`Voltar para ${breadcrumbs[breadcrumbs.length - 2]?.name || 'Meu Drive'}`}
+                      className="h-9 w-9 sm:w-auto sm:px-3.5 rounded-full floating-bubble flex items-center justify-center gap-1.5 text-xs font-semibold shrink-0 hover:bg-[var(--bg-hover)] active:scale-95 transition-all"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      <ArrowLeft size={15} />
+                      <span className="hidden sm:inline">Voltar</span>
+                    </button>
+                  )}
+
+                  {section === 'drive' && currentFolderId !== null ? (
+                    <>
+                      {/* Mobile: compact current folder title only (no mid-word breadcrumb clipping) */}
+                      <h1
+                        className="sm:hidden text-lg font-bold tracking-tight truncate min-w-0"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        {breadcrumbs[breadcrumbs.length - 1]?.name}
+                      </h1>
+
+                      {/* Desktop: full interactive breadcrumb trail */}
+                      <div className="hidden sm:flex items-center gap-1 overflow-x-auto no-scrollbar min-w-0">
+                        {breadcrumbs.map((crumb, idx) => (
+                          <React.Fragment key={crumb.id || 'root'}>
+                            {idx > 0 && (
+                              <ChevronRight size={16} style={{ color: 'var(--text-muted)' }} className="shrink-0" />
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCurrentFolderId(crumb.id);
+                                clearSelection();
+                              }}
+                              className={`px-1.5 py-1 rounded-xl text-[26px] tracking-tight whitespace-nowrap transition-colors hover:bg-[var(--bg-hover)] ${
+                                idx === breadcrumbs.length - 1 ? 'font-bold' : 'opacity-50 font-semibold'
+                              }`}
+                              style={{ color: 'var(--text-primary)' }}
+                            >
+                              {crumb.name}
+                            </button>
+                          </React.Fragment>
+                        ))}
+                      </div>
+                    </>
                   ) : (
-                    <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight whitespace-nowrap" style={{ color: 'var(--text-primary)' }}>
-                      {section === 'recent'
-                        ? 'Recentes'
-                        : section === 'starred'
-                        ? 'Favoritos'
-                        : 'Lixeira'}
-                    </h1>
+                    <div className="flex items-center gap-1 overflow-x-auto no-scrollbar min-w-0">
+                      <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight whitespace-nowrap" style={{ color: 'var(--text-primary)' }}>
+                        {section === 'drive'
+                          ? 'Meu Drive'
+                          : section === 'recent'
+                          ? 'Recentes'
+                          : section === 'starred'
+                          ? 'Favoritos'
+                          : 'Lixeira'}
+                      </h1>
+                    </div>
                   )}
                 </div>
 
