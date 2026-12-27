@@ -1,0 +1,1863 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  ArrowDownUp,
+  CheckSquare,
+  ChevronRight,
+  Clock,
+  Cloud,
+  Columns,
+  Download,
+  FilePlus2,
+  FolderInput,
+  FolderPlus,
+  GalleryHorizontal,
+  Grid2x2,
+  Grid3x3,
+  HardDrive,
+  LayoutGrid,
+  List,
+  Loader2,
+  LogOut,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  Rows3,
+  Search,
+  Settings,
+  Share2,
+  ShieldCheck,
+  Star,
+  Sun,
+  Trash2,
+  Upload,
+  Wrench,
+  X,
+} from 'lucide-react';
+import type {
+  CloudFile,
+  CloudFileCategory,
+  CloudFolder,
+  CloudOverviewPayload,
+  CloudSection,
+  CloudSortDirection,
+  CloudSortField,
+  CloudUserAccount,
+  CloudViewMode,
+  UserPreferences,
+} from './types/cloud';
+import {
+  buildBreadcrumbs,
+  collectDescendantFolderIds,
+  filterAndSortItems,
+  formatBytes,
+  VIEW_MODE_OPTIONS,
+} from './utils/cloudUtils';
+import {
+  createFolder,
+  createNote,
+  deleteFilePermanent,
+  deleteFolderPermanent,
+  downloadOwnerFile,
+  emptyTrash,
+  enterDemoAccount,
+  fetchMe,
+  fetchOverview,
+  logoutAccount,
+  runBulkAction,
+  updateFileMeta,
+  updateFolder,
+  updatePreferences,
+  updateProfile,
+  uploadCloudFile,
+} from './services/cloudApi';
+import { AuthScreen } from './components/AuthScreen';
+import { FolderCustomizerModal } from './components/FolderCustomizerModal';
+import { AvatarCropperModal } from './components/AvatarCropperModal';
+import { FilePreviewModal } from './components/FilePreviewModal';
+import { ShareModal } from './components/ShareModal';
+import { PublicShareView } from './components/PublicShareView';
+import { FileViews } from './components/FileViews';
+import {
+  ConfirmDeleteModal,
+  MoveModal,
+  NewNoteModal,
+  RenameModal,
+} from './components/CloudModals';
+import {
+  ActivityAuditView,
+  SharedLinksView,
+  StorageOverviewView,
+} from './components/SharesAndAuditViews';
+import { SettingsView } from './components/SettingsView';
+import {
+  CommandPaletteModal,
+  exportCatalogJson,
+  VaultDiagnosticsModal,
+} from './components/FloatingTools';
+
+interface UploadTask {
+  id: string;
+  name: string;
+  progress: number;
+  status: 'uploading' | 'done' | 'error';
+}
+
+function parseShareTokenFromHash(): string | null {
+  const hash = window.location.hash || '';
+  const match = hash.match(/^#\/share\/([a-zA-Z0-9_-]{8,80})/);
+  return match ? match[1] : null;
+}
+
+function viewModeIcon(mode: CloudViewMode) {
+  switch (mode) {
+    case 'grid-compact':
+      return Grid3x3;
+    case 'grid-standard':
+      return LayoutGrid;
+    case 'grid-large':
+      return Grid2x2;
+    case 'list-detailed':
+      return List;
+    case 'list-compact':
+      return Rows3;
+    case 'gallery':
+      return GalleryHorizontal;
+    case 'columns':
+      return Columns;
+  }
+}
+
+export default function App() {
+  const [shareToken, setShareToken] = useState<string | null>(() => parseShareTokenFromHash());
+  const [booting, setBooting] = useState(true);
+  const [user, setUser] = useState<CloudUserAccount | null>(null);
+  const [overview, setOverview] = useState<CloudOverviewPayload | null>(null);
+
+  const [section, setSection] = useState<CloudSection>('drive');
+  const [currentFolderId, setCurrentFolderId] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<CloudViewMode>('grid-standard');
+  const [sortField, setSortField] = useState<CloudSortField>('updatedAt');
+  const [sortDirection, setSortDirection] = useState<CloudSortDirection>('desc');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<'all' | 'folders' | CloudFileCategory>('all');
+
+  const [selectedFolderIds, setSelectedFolderIds] = useState<Set<string>>(new Set());
+  const [selectedFileIds, setSelectedFileIds] = useState<Set<string>>(new Set());
+
+  // Floating Popovers & Modals
+  const [showViewMenu, setShowViewMenu] = useState(false);
+  const [showSortMenu, setShowSortMenu] = useState(false);
+  const [showToolsMenu, setShowToolsMenu] = useState(false);
+  const [showAccountMenu, setShowAccountMenu] = useState(false);
+  const [showCreateSheet, setShowCreateSheet] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+
+  const [folderModal, setFolderModal] = useState<{
+    open: boolean;
+    mode: 'create' | 'edit';
+    folder: CloudFolder | null;
+  }>({
+    open: false,
+    mode: 'create',
+    folder: null,
+  });
+  const [noteModalOpen, setNoteModalOpen] = useState(false);
+  const [previewFile, setPreviewFile] = useState<CloudFile | null>(null);
+  const [shareModalFile, setShareModalFile] = useState<CloudFile | null>(null);
+  const [renameTarget, setRenameTarget] = useState<{ type: 'file'; item: CloudFile } | null>(null);
+  const [moveTarget, setMoveTarget] = useState<{
+    fileIds: string[];
+    folderIds: string[];
+    excludeFolderIds: Set<string>;
+  } | null>(null);
+  const [confirmTarget, setConfirmTarget] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    onConfirm: () => Promise<void>;
+  } | null>(null);
+  const [avatarCropFile, setAvatarCropFile] = useState<File | null>(null);
+
+  const [uploads, setUploads] = useState<UploadTask[]>([]);
+  const [draggingOverApp, setDraggingOverApp] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => {
+      setToast((prev) => (prev === msg ? null : prev));
+    }, 2800);
+  }, []);
+
+  const closeAllMenus = useCallback(() => {
+    setShowViewMenu(false);
+    setShowSortMenu(false);
+    setShowToolsMenu(false);
+    setShowAccountMenu(false);
+  }, []);
+
+  // Listen for hash changes (#/share/:token)
+  useEffect(() => {
+    const onHash = () => setShareToken(parseShareTokenFromHash());
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  // Global keyboard shortcuts (Ctrl/Cmd+K, N, U, Escape)
+  useEffect(() => {
+    if (!user || shareToken) return;
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        closeAllMenus();
+        setCommandPaletteOpen((v) => !v);
+        return;
+      }
+      if (e.key === 'Escape') {
+        closeAllMenus();
+        setShowCreateSheet(false);
+        setCommandPaletteOpen(false);
+        setDiagnosticsOpen(false);
+        if (!isTyping) {
+          setSelectedFileIds(new Set());
+          setSelectedFolderIds(new Set());
+        }
+        return;
+      }
+      if (isTyping || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        setNoteModalOpen(true);
+      } else if (e.key.toLowerCase() === 'u') {
+        e.preventDefault();
+        fileInputRef.current?.click();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [user, shareToken, closeAllMenus]);
+
+  // Apply theme, accent, density, font to <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    const prefs = user?.preferences;
+    const theme = prefs?.theme || 'light';
+    const systemDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+    const useDark = theme === 'dark' || theme === 'amoled' || (theme === 'system' && systemDark);
+    root.classList.toggle('dark', useDark);
+    root.classList.toggle('amoled', theme === 'amoled');
+    root.setAttribute('data-density', prefs?.density || 'standard');
+    root.setAttribute('data-font', prefs?.fontChoice || 'jakarta');
+    const accent = prefs?.accentColor || '#2563EB';
+    root.style.setProperty('--accent', accent);
+    root.style.setProperty('--accent-hover', accent);
+    root.style.setProperty('--accent-soft', `${accent}18`);
+  }, [user?.preferences]);
+
+  const refreshOverview = useCallback(async () => {
+    const data = await fetchOverview();
+    setOverview(data);
+  }, []);
+
+  // Initial auth bootstrap
+  useEffect(() => {
+    let alive = true;
+    const init = async () => {
+      const autostart = new URLSearchParams(window.location.search).get('autostart') === '1';
+      let current = await fetchMe();
+      if (!current && autostart && !parseShareTokenFromHash()) {
+        current = await enterDemoAccount().catch(() => null);
+      }
+      if (!alive) return;
+      if (current) {
+        setUser(current);
+        setViewMode(current.preferences.defaultViewMode);
+        setSortField(current.preferences.defaultSortField);
+        setSortDirection(current.preferences.defaultSortDirection);
+        await fetchOverview()
+          .then((ov) => alive && setOverview(ov))
+          .catch(() => null);
+      }
+      if (alive) setBooting(false);
+    };
+    void init();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Close floating menus on outside click
+  useEffect(() => {
+    if (!showViewMenu && !showSortMenu && !showToolsMenu && !showAccountMenu) return;
+    const handleOutside = () => closeAllMenus();
+    window.addEventListener('click', handleOutside);
+    return () => window.removeEventListener('click', handleOutside);
+  }, [showViewMenu, showSortMenu, showToolsMenu, showAccountMenu, closeAllMenus]);
+
+  const handleAuthenticated = async (authedUser: CloudUserAccount) => {
+    setUser(authedUser);
+    setViewMode(authedUser.preferences.defaultViewMode);
+    setSortField(authedUser.preferences.defaultSortField);
+    setSortDirection(authedUser.preferences.defaultSortDirection);
+    setSection('drive');
+    setCurrentFolderId(null);
+    await refreshOverview();
+  };
+
+  const handleUpdatePreferences = async (patch: Partial<UserPreferences>) => {
+    if (!user) return;
+    const optimistic: CloudUserAccount = {
+      ...user,
+      preferences: { ...user.preferences, ...patch },
+    };
+    setUser(optimistic);
+    if (patch.defaultViewMode) setViewMode(patch.defaultViewMode);
+    const updated = await updatePreferences(patch);
+    setUser(updated);
+  };
+
+  const handleUploadFiles = async (fileList: FileList | File[]) => {
+    const items = Array.from(fileList);
+    if (items.length === 0) return;
+    for (const file of items) {
+      const taskId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      setUploads((prev) => [
+        { id: taskId, name: file.name, progress: 15, status: 'uploading' },
+        ...prev,
+      ]);
+      try {
+        await uploadCloudFile(file, section === 'drive' ? currentFolderId : null, (pct) => {
+          setUploads((prev) =>
+            prev.map((u) => (u.id === taskId ? { ...u, progress: pct } : u))
+          );
+        });
+        setUploads((prev) =>
+          prev.map((u) => (u.id === taskId ? { ...u, progress: 100, status: 'done' } : u))
+        );
+        await refreshOverview();
+        showToast(`“${file.name}” preservado na sua nuvem.`);
+        setTimeout(() => {
+          setUploads((prev) => prev.filter((u) => u.id !== taskId));
+        }, 2500);
+      } catch (err) {
+        setUploads((prev) =>
+          prev.map((u) => (u.id === taskId ? { ...u, status: 'error' } : u))
+        );
+        showToast(err instanceof Error ? err.message : 'Erro ao enviar arquivo.');
+      }
+    }
+  };
+
+  const clearSelection = () => {
+    setSelectedFileIds(new Set());
+    setSelectedFolderIds(new Set());
+  };
+
+  const allFolders = overview?.folders || [];
+  const allFiles = overview?.files || [];
+  const allShares = overview?.shares || [];
+  const allLogs = overview?.accessLogs || [];
+  const summary = overview?.summary;
+
+  const breadcrumbs = useMemo(
+    () => buildBreadcrumbs(allFolders, currentFolderId),
+    [allFolders, currentFolderId]
+  );
+
+  const visibleData = useMemo(() => {
+    const q = searchQuery.trim();
+    let folders: CloudFolder[] = [];
+    let files: CloudFile[] = [];
+
+    if (section === 'trash') {
+      folders = allFolders.filter((f) => f.trashedAt !== null);
+      files = allFiles.filter((f) => f.trashedAt !== null);
+    } else if (section === 'starred') {
+      folders = allFolders.filter((f) => f.trashedAt === null && f.starred);
+      files = allFiles.filter((f) => f.trashedAt === null && f.starred);
+    } else if (section === 'recent') {
+      folders = [];
+      files = allFiles
+        .filter((f) => f.trashedAt === null)
+        .sort(
+          (a, b) =>
+            Math.max(b.lastViewedAt || 0, b.updatedAt) -
+            Math.max(a.lastViewedAt || 0, a.updatedAt)
+        )
+        .slice(0, 30);
+    } else if (q) {
+      folders = allFolders.filter((f) => f.trashedAt === null);
+      files = allFiles.filter((f) => f.trashedAt === null);
+    } else {
+      folders = allFolders.filter(
+        (f) => f.trashedAt === null && f.parentId === currentFolderId
+      );
+      files = allFiles.filter(
+        (f) => f.trashedAt === null && f.folderId === currentFolderId
+      );
+    }
+
+    if (categoryFilter === 'folders') {
+      files = [];
+    } else if (categoryFilter !== 'all') {
+      folders = [];
+      files = files.filter((f) => f.category === categoryFilter);
+    }
+
+    const sortedFolders = filterAndSortItems(folders, {
+      search: q,
+      sortField: sortField === 'sizeBytes' || sortField === 'category' ? 'name' : sortField,
+      sortDirection,
+      getSearchText: (f) => `${f.name} ${f.description}`,
+    });
+
+    const sortedFiles =
+      section === 'recent' && !q
+        ? files
+        : filterAndSortItems(files, {
+            search: q,
+            sortField,
+            sortDirection,
+            getSize: (f) => f.sizeBytes,
+            getCategory: (f) => f.category,
+            getSearchText: (f) => `${f.name} ${f.description} ${f.tags.join(' ')}`,
+          });
+
+    return { folders: sortedFolders, files: sortedFiles };
+  }, [allFolders, allFiles, section, currentFolderId, searchQuery, categoryFilter, sortField, sortDirection]);
+
+  const handleExportCatalog = useCallback(() => {
+    if (!user) return;
+    exportCatalogJson({
+      ownerHandle: user.handle,
+      folders: allFolders,
+      files: allFiles,
+      shares: allShares,
+    });
+    showToast('Catálogo exportado com segurança.');
+  }, [user, allFolders, allFiles, allShares, showToast]);
+
+  const handleSelectAllVisible = () => {
+    const totalVisible = visibleData.folders.length + visibleData.files.length;
+    const totalSelected = selectedFolderIds.size + selectedFileIds.size;
+    if (totalVisible > 0 && totalSelected === totalVisible) {
+      clearSelection();
+      showToast('Seleção limpa.');
+    } else {
+      setSelectedFolderIds(new Set(visibleData.folders.map((f) => f.id)));
+      setSelectedFileIds(new Set(visibleData.files.map((f) => f.id)));
+    }
+  };
+
+  // Dedicated recipient public share portal
+  if (shareToken) {
+    return (
+      <PublicShareView
+        token={shareToken}
+        onExit={() => {
+          window.location.hash = '';
+          setShareToken(null);
+        }}
+      />
+    );
+  }
+
+  if (booting) {
+    return (
+      <div
+        className="min-h-dvh flex items-center justify-center"
+        style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-muted)' }}
+      >
+        <div className="floating-panel rounded-3xl px-7 py-5 flex items-center gap-3">
+          <Loader2 size={22} className="animate-spin" style={{ color: 'var(--accent)' }} />
+          <p className="text-sm font-medium">Carregando Pappo Cloud...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <AuthScreen onAuthenticated={(u) => void handleAuthenticated(u)} />;
+  }
+
+  const prefs = user.preferences;
+  const compactSidebar = prefs.compactSidebar;
+  const selectionCount = selectedFileIds.size + selectedFolderIds.size;
+  const CurrentViewIcon = viewModeIcon(viewMode);
+  const currentViewMeta = VIEW_MODE_OPTIONS.find((v) => v.id === viewMode)!;
+
+  const navItems: Array<{
+    id: CloudSection;
+    label: string;
+    icon: React.ComponentType<{ size?: number }>;
+    badge?: number;
+  }> = [
+    { id: 'drive', label: 'Meu Drive', icon: Cloud },
+    { id: 'recent', label: 'Recentes', icon: Clock },
+    { id: 'starred', label: 'Favoritos', icon: Star },
+    { id: 'shared', label: 'Compartilhados', icon: Share2, badge: summary?.shareCount },
+    { id: 'activity', label: 'Acessos', icon: Activity },
+    { id: 'storage', label: 'Armazenamento', icon: HardDrive },
+    { id: 'trash', label: 'Lixeira', icon: Trash2, badge: summary?.trashCount },
+    { id: 'settings', label: 'Configurações', icon: Settings },
+  ];
+
+  const isFileBrowseSection = ['drive', 'recent', 'starred', 'trash'].includes(section);
+  const isDark = prefs.theme === 'dark' || prefs.theme === 'amoled';
+  const hasActiveFilter = categoryFilter !== 'all' || searchQuery.trim().length > 0;
+
+  return (
+    <div
+      className="min-h-dvh w-full flex gap-3 p-0 md:p-3.5"
+      style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('Files')) {
+          e.preventDefault();
+          setDraggingOverApp(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDraggingOverApp(false);
+      }}
+      onDrop={(e) => {
+        if (e.dataTransfer.files?.length) {
+          e.preventDefault();
+          setDraggingOverApp(false);
+          void handleUploadFiles(e.dataTransfer.files);
+        }
+      }}
+    >
+      {/* Hidden global file upload input */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          if (e.target.files?.length) {
+            void handleUploadFiles(e.target.files);
+          }
+          e.target.value = '';
+        }}
+      />
+
+      {/* Full-viewport drag-drop overlay */}
+      {draggingOverApp && (
+        <div className="fixed inset-0 z-50 bg-blue-600/15 backdrop-blur-sm border-4 border-dashed border-[var(--accent)] flex items-center justify-center pointer-events-none">
+          <div className="floating-popover px-8 py-6 rounded-3xl text-center space-y-2">
+            <Upload size={30} className="mx-auto" style={{ color: 'var(--accent)' }} />
+            <p className="text-base font-bold">Solte para preservar na nuvem</p>
+            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+              Salvo na pasta atual com verificação automática.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* ================= DESKTOP FLOATING SIDEBAR ================= */}
+      <aside
+        className={`hidden md:flex flex-col shrink-0 sticky top-3.5 h-[calc(100dvh-28px)] rounded-3xl floating-panel transition-[width] duration-200 ${
+          compactSidebar ? 'w-[72px] px-2.5' : 'w-[236px] px-3.5'
+        } py-4`}
+      >
+        {/* Brand + Collapse Toggle */}
+        <div className={`flex items-center mb-5 h-10 ${compactSidebar ? 'justify-center' : 'justify-between px-1.5'}`}>
+          <button
+            type="button"
+            onClick={() => {
+              setSection('drive');
+              setCurrentFolderId(null);
+              clearSelection();
+            }}
+            className="flex items-center gap-2.5 min-w-0"
+            title="Pappo Cloud"
+          >
+            <div className="w-8 h-8 rounded-xl btn-accent flex items-center justify-center shrink-0 shadow-sm">
+              <Cloud size={17} strokeWidth={2.2} />
+            </div>
+            {!compactSidebar && (
+              <span className="text-[15px] font-bold tracking-tight whitespace-nowrap truncate">
+                Pappo Cloud
+              </span>
+            )}
+          </button>
+
+          {!compactSidebar && (
+            <button
+              type="button"
+              onClick={() => void handleUpdatePreferences({ compactSidebar: true })}
+              aria-label="Recolher menu lateral"
+              title="Recolher menu"
+              className="w-7 h-7 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] transition-colors"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              <PanelLeftClose size={15} />
+            </button>
+          )}
+        </div>
+
+        {/* Navigation Links ONLY — no duplicate upload CTA */}
+        <nav className="flex-1 space-y-1 overflow-y-auto no-scrollbar" aria-label="Navegação principal">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = section === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setSection(item.id);
+                  clearSelection();
+                }}
+                title={item.label}
+                className={`w-full h-10 rounded-2xl flex items-center gap-3 text-[13px] font-medium transition-all ${
+                  compactSidebar ? 'justify-center px-0' : 'px-3 justify-between'
+                } ${active ? 'shadow-sm font-semibold' : 'hover:bg-[var(--bg-hover)]'}`}
+                style={{
+                  backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
+                  color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                }}
+              >
+                <span className="flex items-center gap-3 min-w-0">
+                  <Icon size={17} />
+                  {!compactSidebar && <span className="truncate whitespace-nowrap">{item.label}</span>}
+                </span>
+                {!compactSidebar && item.badge !== undefined && item.badge > 0 && (
+                  <span
+                    className="text-[11px] font-mono tabular-nums px-1.5 py-0.5 rounded-full"
+                    style={{
+                      backgroundColor: active ? 'var(--bg-surface)' : 'var(--bg-subtle)',
+                      color: active ? 'var(--accent)' : 'var(--text-muted)',
+                    }}
+                  >
+                    {item.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Bottom Storage Card or Expand Toggle */}
+        {compactSidebar ? (
+          <button
+            type="button"
+            onClick={() => void handleUpdatePreferences({ compactSidebar: false })}
+            aria-label="Expandir menu lateral"
+            title="Expandir menu"
+            className="mt-3 w-10 h-10 mx-auto rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] transition-colors"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            <PanelLeftOpen size={17} />
+          </button>
+        ) : (
+          summary && (
+            <button
+              type="button"
+              onClick={() => setDiagnosticsOpen(true)}
+              className="mt-3 p-3 rounded-2xl text-left transition-colors hover:bg-[var(--bg-hover)]"
+              style={{ backgroundColor: 'var(--bg-subtle)' }}
+              title="Abrir resumo e integridade"
+            >
+              <div className="flex items-center justify-between text-xs mb-1.5">
+                <span className="font-semibold flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
+                  <ShieldCheck size={13} className="text-emerald-600" />
+                  Cofre íntegro
+                </span>
+                <span className="font-mono tabular-nums text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  {summary.usedPercent}%
+                </span>
+              </div>
+              <div className="h-1.5 w-full rounded-full overflow-hidden bg-black/10 dark:bg-white/10">
+                <div
+                  className="h-full rounded-full transition-all"
+                  style={{
+                    width: `${Math.max(3, summary.usedPercent)}%`,
+                    backgroundColor: 'var(--accent)',
+                  }}
+                />
+              </div>
+              <p className="text-[11px] font-mono tabular-nums mt-1.5" style={{ color: 'var(--text-muted)' }}>
+                {formatBytes(summary.usedBytes)} / {formatBytes(summary.quotaBytes)}
+              </p>
+            </button>
+          )
+        )}
+      </aside>
+
+      {/* ================= MAIN FLOATING COLUMN ================= */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* FLOATING TOP BAR PILL (mobile: 46px + 8px top margin = 54px) */}
+        <header className="sticky top-2 md:top-3.5 z-30 mx-2.5 md:mx-0 h-[46px] md:h-[54px] px-2.5 md:px-3.5 rounded-full floating-panel flex items-center justify-between gap-2 shrink-0">
+          {/* Left: Mobile Logo + Search */}
+          <div className="flex items-center gap-2 flex-1 min-w-0">
+            <button
+              type="button"
+              onClick={() => {
+                setSection('drive');
+                setCurrentFolderId(null);
+              }}
+              aria-label="Ir para Meu Drive"
+              className="md:hidden w-8 h-8 rounded-full btn-accent flex items-center justify-center shrink-0"
+            >
+              <Cloud size={15} />
+            </button>
+
+            <div className="relative flex-1 max-w-md flex items-center">
+              <Search
+                size={15}
+                className="absolute left-3 pointer-events-none"
+                style={{ color: 'var(--text-muted)' }}
+              />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Buscar..."
+                aria-label="Buscar arquivos e pastas"
+                className="w-full h-8 md:h-9 pl-9 pr-3 md:pr-14 rounded-full text-sm outline-none"
+                style={{
+                  backgroundColor: 'var(--bg-subtle)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => setCommandPaletteOpen(true)}
+                aria-label="Abrir busca e comandos rápidos"
+                title="Comandos rápidos (Ctrl+K)"
+                className="hidden md:flex absolute right-1.5 h-6 px-2 rounded-full items-center text-[10px] font-mono font-semibold hover:bg-[var(--bg-hover)] transition-colors"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  color: 'var(--text-muted)',
+                  border: '1px solid var(--border-color)',
+                }}
+              >
+                ⌘K
+              </button>
+            </div>
+          </div>
+
+          {/* Right: Theme + Floating Account Menu (distinct from Settings tab!) */}
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                void handleUpdatePreferences({ theme: isDark ? 'light' : 'dark' })
+              }
+              aria-label={isDark ? 'Mudar para tema claro' : 'Mudar para tema escuro'}
+              title={isDark ? 'Tema claro' : 'Tema escuro'}
+              className="w-8 h-8 md:w-9 md:h-9 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] transition-colors"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              {isDark ? <Sun size={17} /> : <Moon size={17} />}
+            </button>
+
+            <div className="relative" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !showAccountMenu;
+                  closeAllMenus();
+                  setShowAccountMenu(next);
+                }}
+                aria-label="Menu da conta"
+                title={user.name}
+                className="flex items-center gap-2 pl-0.5 pr-0.5 md:pr-2.5 h-8 md:h-9 rounded-full hover:bg-[var(--bg-hover)] transition-colors shrink-0"
+              >
+                <div
+                  className="w-7 h-7 md:w-8 md:h-8 rounded-full overflow-hidden flex items-center justify-center text-white text-xs font-bold shrink-0"
+                  style={{ backgroundColor: prefs.accentColor || user.accentColor || '#2563EB' }}
+                >
+                  {user.avatarUrl ? (
+                    <img
+                      src={user.avatarUrl}
+                      alt={user.name}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    user.name.slice(0, 1).toUpperCase()
+                  )}
+                </div>
+                <span
+                  className="hidden md:inline text-xs font-semibold max-w-[110px] truncate"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  {user.name.split(' ')[0]}
+                </span>
+              </button>
+
+              {showAccountMenu && (
+                <div className="absolute right-0 top-12 z-40 w-60 rounded-3xl floating-popover p-2 animate-fade-in">
+                  <div className="px-3 py-2.5">
+                    <p className="text-sm font-bold truncate" style={{ color: 'var(--text-primary)' }}>
+                      {user.name}
+                    </p>
+                    <p className="text-[11px] font-mono truncate" style={{ color: 'var(--text-muted)' }}>
+                      @{user.handle}
+                    </p>
+                    {summary && (
+                      <div className="mt-2.5 space-y-1">
+                        <div className="flex justify-between text-[10px] font-mono" style={{ color: 'var(--text-muted)' }}>
+                          <span>{formatBytes(summary.usedBytes)}</span>
+                          <span>{summary.usedPercent}%</span>
+                        </div>
+                        <div className="h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--bg-subtle)' }}>
+                          <div
+                            className="h-full rounded-full"
+                            style={{ width: `${Math.max(4, summary.usedPercent)}%`, backgroundColor: 'var(--accent)' }}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                  <div className="h-px my-1" style={{ backgroundColor: 'var(--border-color)' }} />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      closeAllMenus();
+                      await logoutAccount();
+                      setUser(null);
+                      setOverview(null);
+                    }}
+                    className="w-full h-9 px-3 rounded-2xl text-xs font-semibold flex items-center gap-2.5 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
+                  >
+                    <LogOut size={15} />
+                    <span>Sair da conta</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+
+        {/* Scrollable Content */}
+        <main className="flex-1 px-3 md:px-2 pt-4 pb-24 md:pb-24 max-w-[1440px] w-full mx-auto space-y-4">
+          {section === 'shared' ? (
+            <SharedLinksView
+              shares={allShares}
+              onRefresh={refreshOverview}
+              onOpenPublicPreview={(token) => {
+                window.location.hash = `/share/${token}`;
+                setShareToken(token);
+              }}
+            />
+          ) : section === 'activity' && summary ? (
+            <ActivityAuditView logs={allLogs} summary={summary} />
+          ) : section === 'storage' && summary ? (
+            <StorageOverviewView summary={summary} />
+          ) : section === 'settings' ? (
+            <SettingsView
+              user={user}
+              onUserUpdated={setUser}
+              onUpdatePreferences={handleUpdatePreferences}
+              onPickAvatarFile={(file) => setAvatarCropFile(file)}
+              onLogout={async () => {
+                await logoutAccount();
+                setUser(null);
+                setOverview(null);
+              }}
+            />
+          ) : (
+            <>
+              {/* Clean Single-Row Workspace Header (NO duplicate Nova pasta / Nova nota / Enviar!) */}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1 overflow-x-auto no-scrollbar min-w-0">
+                  {section === 'drive' ? (
+                    breadcrumbs.map((crumb, idx) => (
+                      <React.Fragment key={crumb.id || 'root'}>
+                        {idx > 0 && (
+                          <ChevronRight size={15} style={{ color: 'var(--text-muted)' }} className="shrink-0" />
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCurrentFolderId(crumb.id);
+                            clearSelection();
+                          }}
+                          className={`px-1 sm:px-2 py-1 rounded-xl text-lg sm:text-xl font-bold whitespace-nowrap transition-colors hover:bg-[var(--bg-hover)] ${
+                            idx === breadcrumbs.length - 1 ? '' : 'opacity-60 font-semibold'
+                          }`}
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          {crumb.name}
+                        </button>
+                      </React.Fragment>
+                    ))
+                  ) : (
+                    <h1 className="text-lg sm:text-xl font-bold tracking-tight whitespace-nowrap" style={{ color: 'var(--text-primary)' }}>
+                      {section === 'recent'
+                        ? 'Recentes'
+                        : section === 'starred'
+                        ? 'Favoritos'
+                        : 'Lixeira'}
+                    </h1>
+                  )}
+                </div>
+
+                {/* Right: Trash empty CTA OR Sort + View Mode popovers ONLY */}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {section === 'trash' && summary && summary.trashCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfirmTarget({
+                          title: 'Esvaziar lixeira?',
+                          message:
+                            'Todos os arquivos e pastas na lixeira serão excluídos permanentemente.',
+                          confirmLabel: 'Esvaziar',
+                          onConfirm: async () => {
+                            await emptyTrash();
+                            await refreshOverview();
+                            showToast('Lixeira esvaziada.');
+                          },
+                        })
+                      }
+                      className="h-9 px-3.5 rounded-full text-xs font-semibold bg-red-600 hover:bg-red-700 text-white whitespace-nowrap flex items-center gap-1.5"
+                    >
+                      <Trash2 size={14} />
+                      <span>Esvaziar</span>
+                    </button>
+                  )}
+
+                  {/* Sort floating popover */}
+                  <div className="relative" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = !showSortMenu;
+                        closeAllMenus();
+                        setShowSortMenu(next);
+                      }}
+                      aria-label="Ordenar arquivos"
+                      title="Ordenar"
+                      className="h-9 w-9 sm:w-auto sm:px-3.5 rounded-full floating-panel text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-[var(--bg-hover)] whitespace-nowrap transition-colors"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      <ArrowDownUp size={14} />
+                      <span className="hidden sm:inline">Ordenar</span>
+                    </button>
+                    {showSortMenu && (
+                      <div className="absolute right-0 top-11 z-30 w-52 rounded-2xl floating-popover py-1.5 animate-fade-in">
+                        {(
+                          [
+                            { f: 'updatedAt', label: 'Mais recentes' },
+                            { f: 'name', label: 'Nome (A–Z)' },
+                            { f: 'sizeBytes', label: 'Tamanho' },
+                            { f: 'category', label: 'Categoria' },
+                          ] as Array<{ f: CloudSortField; label: string }>
+                        ).map((opt) => (
+                          <button
+                            key={opt.f}
+                            type="button"
+                            onClick={() => {
+                              if (sortField === opt.f) {
+                                setSortDirection((d) => (d === 'asc' ? 'desc' : 'asc'));
+                              } else {
+                                setSortField(opt.f);
+                                setSortDirection(opt.f === 'name' ? 'asc' : 'desc');
+                              }
+                              setShowSortMenu(false);
+                            }}
+                            className="w-full px-3.5 py-2.5 text-xs font-medium flex items-center justify-between hover:bg-[var(--bg-hover)]"
+                            style={{
+                              color: sortField === opt.f ? 'var(--accent)' : 'var(--text-primary)',
+                            }}
+                          >
+                            <span>{opt.label}</span>
+                            {sortField === opt.f && (
+                              <span className="font-mono text-[10px]">
+                                {sortDirection === 'asc' ? '↑' : '↓'}
+                              </span>
+                            )}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 7-Mode View floating popover */}
+                  <div className="relative" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = !showViewMenu;
+                        closeAllMenus();
+                        setShowViewMenu(next);
+                      }}
+                      aria-label="Mudar formato da grade"
+                      title="Formato da grade"
+                      className="h-9 px-3.5 rounded-full floating-panel text-xs font-semibold flex items-center gap-1.5 hover:bg-[var(--bg-hover)] whitespace-nowrap transition-colors"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      <CurrentViewIcon size={14} />
+                      <span>{currentViewMeta.shortLabel}</span>
+                    </button>
+                    {showViewMenu && (
+                      <div className="absolute right-0 top-11 z-30 w-60 rounded-3xl floating-popover p-1.5 animate-fade-in">
+                        <p className="px-3 py-1.5 text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
+                          Formato de visualização
+                        </p>
+                        {VIEW_MODE_OPTIONS.map((opt) => {
+                          const Icon = viewModeIcon(opt.id);
+                          const active = viewMode === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => {
+                                setViewMode(opt.id);
+                                setShowViewMenu(false);
+                                void handleUpdatePreferences({ defaultViewMode: opt.id });
+                              }}
+                              className="w-full px-2.5 py-2 rounded-2xl flex items-center gap-2.5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                              style={{
+                                backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
+                                color: active ? 'var(--accent)' : 'var(--text-primary)',
+                              }}
+                            >
+                              <Icon size={15} />
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold">{opt.label}</p>
+                                <p className="text-[11px] opacity-70">{opt.description}</p>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Floating Category Quick-Filter Bar + Clear Filter */}
+              {isFileBrowseSection && section !== 'trash' && (
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                  {(
+                    [
+                      { id: 'all', label: 'Todos' },
+                      { id: 'folders', label: 'Pastas' },
+                      { id: 'image', label: 'Imagens' },
+                      { id: 'video', label: 'Vídeos' },
+                      { id: 'pdf', label: 'PDFs' },
+                      { id: 'text', label: 'Documentos' },
+                      { id: 'code', label: 'Código' },
+                      { id: 'audio', label: 'Áudios' },
+                      { id: 'archive', label: 'Compactados' },
+                    ] as Array<{ id: 'all' | 'folders' | CloudFileCategory; label: string }>
+                  ).map((item) => {
+                    const active = categoryFilter === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setCategoryFilter(item.id)}
+                        className={`h-8 px-3 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition-all ${
+                          active ? 'shadow-sm' : 'floating-panel hover:bg-[var(--bg-hover)]'
+                        }`}
+                        style={{
+                          backgroundColor: active ? 'var(--accent)' : undefined,
+                          color: active ? '#FFFFFF' : 'var(--text-secondary)',
+                          borderColor: active ? 'transparent' : undefined,
+                        }}
+                      >
+                        {item.label}
+                      </button>
+                    );
+                  })}
+
+                  {hasActiveFilter && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCategoryFilter('all');
+                        setSearchQuery('');
+                      }}
+                      className="h-8 px-2.5 rounded-full text-[11px] font-semibold whitespace-nowrap shrink-0 flex items-center gap-1 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
+                    >
+                      <X size={12} />
+                      <span>Limpar</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Empty state OR 7-Mode File Views */}
+              {isFileBrowseSection &&
+              visibleData.folders.length === 0 &&
+              visibleData.files.length === 0 ? (
+                <div className="floating-panel rounded-3xl p-12 text-center space-y-3">
+                  <div
+                    className="w-14 h-14 rounded-2xl mx-auto flex items-center justify-center"
+                    style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+                  >
+                    <Cloud size={26} />
+                  </div>
+                  <div className="space-y-1 max-w-sm mx-auto">
+                    <p className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>
+                      {hasActiveFilter
+                        ? 'Nenhum item neste filtro'
+                        : section === 'trash'
+                        ? 'A lixeira está vazia'
+                        : section === 'starred'
+                        ? 'Nenhum favorito ainda'
+                        : 'Esta pasta está vazia'}
+                    </p>
+                    <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                      {hasActiveFilter
+                        ? 'Limpe a busca ou troque a categoria acima.'
+                        : section === 'drive'
+                        ? 'Use a barra flutuante abaixo para enviar arquivos ou criar pastas.'
+                        : 'Os itens aparecerão aqui automaticamente.'}
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <FileViews
+                  viewMode={viewMode}
+                  folders={visibleData.folders}
+                  allFolders={allFolders}
+                  files={visibleData.files}
+                  allFiles={allFiles}
+                  currentFolderId={currentFolderId}
+                  folderStyle={prefs.folderStyle}
+                  showExtensions={prefs.showFileExtensions}
+                  isTrash={section === 'trash'}
+                  selectedFolderIds={selectedFolderIds}
+                  selectedFileIds={selectedFileIds}
+                  onToggleSelectFolder={(id) =>
+                    setSelectedFolderIds((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(id)) next.delete(id);
+                      else next.add(id);
+                      return next;
+                    })
+                  }
+                  onToggleSelectFile={(id) =>
+                    setSelectedFileIds((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(id)) next.delete(id);
+                      else next.add(id);
+                      return next;
+                    })
+                  }
+                  onOpenFolder={(folder) => {
+                    if (section === 'trash') return;
+                    setSection('drive');
+                    setCurrentFolderId(folder.id);
+                    clearSelection();
+                  }}
+                  onOpenFile={(file) => setPreviewFile(file)}
+                  onEditFolder={(folder) =>
+                    setFolderModal({ open: true, mode: 'edit', folder })
+                  }
+                  onShareFile={(file) => setShareModalFile(file)}
+                  onDownloadFile={(file) => void downloadOwnerFile(file)}
+                  onToggleStarFolder={async (folder) => {
+                    await updateFolder(folder.id, { starred: !folder.starred });
+                    await refreshOverview();
+                  }}
+                  onToggleStarFile={async (file) => {
+                    await updateFileMeta(file.id, { starred: !file.starred });
+                    await refreshOverview();
+                  }}
+                  onMoveFolder={(folder) =>
+                    setMoveTarget({
+                      fileIds: [],
+                      folderIds: [folder.id],
+                      excludeFolderIds: collectDescendantFolderIds(allFolders, folder.id),
+                    })
+                  }
+                  onMoveFile={(file) =>
+                    setMoveTarget({
+                      fileIds: [file.id],
+                      folderIds: [],
+                      excludeFolderIds: new Set(),
+                    })
+                  }
+                  onRenameFile={(file) => setRenameTarget({ type: 'file', item: file })}
+                  onTrashFolder={async (folder) => {
+                    await updateFolder(folder.id, { trashed: true });
+                    await refreshOverview();
+                    showToast(`Pasta “${folder.name}” movida para a lixeira.`);
+                  }}
+                  onTrashFile={async (file) => {
+                    await updateFileMeta(file.id, { trashed: true });
+                    await refreshOverview();
+                    showToast(`“${file.name}” movido para a lixeira.`);
+                  }}
+                  onRestoreFolder={async (folder) => {
+                    await updateFolder(folder.id, { trashed: false });
+                    await refreshOverview();
+                    showToast(`Pasta “${folder.name}” restaurada.`);
+                  }}
+                  onRestoreFile={async (file) => {
+                    await updateFileMeta(file.id, { trashed: false });
+                    await refreshOverview();
+                    showToast(`“${file.name}” restaurado.`);
+                  }}
+                  onDeleteFolderForever={(folder) =>
+                    setConfirmTarget({
+                      title: 'Excluir pasta definitivamente?',
+                      message: `A pasta “${folder.name}” e todos os arquivos dentro dela serão apagados para sempre.`,
+                      confirmLabel: 'Excluir para sempre',
+                      onConfirm: async () => {
+                        await deleteFolderPermanent(folder.id);
+                        await refreshOverview();
+                        showToast('Pasta excluída.');
+                      },
+                    })
+                  }
+                  onDeleteFileForever={(file) =>
+                    setConfirmTarget({
+                      title: 'Excluir arquivo definitivamente?',
+                      message: `“${file.name}” será removido permanentemente do cofre.`,
+                      confirmLabel: 'Excluir para sempre',
+                      onConfirm: async () => {
+                        await deleteFilePermanent(file.id);
+                        await refreshOverview();
+                        showToast('Arquivo excluído.');
+                      },
+                    })
+                  }
+                  onDropFileOnFolder={async (fileId, folderId) => {
+                    await updateFileMeta(fileId, { folderId });
+                    await refreshOverview();
+                    showToast('Arquivo movido para a pasta.');
+                  }}
+                />
+              )}
+            </>
+          )}
+        </main>
+      </div>
+
+      {/* ================= FLOATING BULK SELECTION BAR ================= */}
+      {selectionCount > 0 && (
+        <div
+          role="region"
+          aria-label="Ações em lote"
+          className="fixed bottom-[78px] md:bottom-[74px] left-1/2 -translate-x-1/2 z-40 px-2 py-1.5 rounded-full floating-dock flex items-center gap-1.5 animate-sheet-up whitespace-nowrap"
+        >
+          <span className="pl-2.5 pr-1 text-xs font-bold tabular-nums" style={{ color: 'var(--accent)' }}>
+            {selectionCount} {selectionCount === 1 ? 'item' : 'itens'}
+          </span>
+          {section === 'trash' ? (
+            <button
+              type="button"
+              onClick={async () => {
+                await runBulkAction({
+                  action: 'restore',
+                  fileIds: Array.from(selectedFileIds),
+                  folderIds: Array.from(selectedFolderIds),
+                });
+                clearSelection();
+                await refreshOverview();
+                showToast('Itens restaurados.');
+              }}
+              className="h-8 px-3 rounded-full text-xs font-semibold btn-accent"
+            >
+              Restaurar
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  const exclude = new Set<string>();
+                  for (const fid of selectedFolderIds) {
+                    for (const d of collectDescendantFolderIds(allFolders, fid)) {
+                      exclude.add(d);
+                    }
+                  }
+                  setMoveTarget({
+                    fileIds: Array.from(selectedFileIds),
+                    folderIds: Array.from(selectedFolderIds),
+                    excludeFolderIds: exclude,
+                  });
+                }}
+                aria-label="Mover selecionados"
+                title="Mover"
+                className="h-8 px-3 rounded-full text-xs font-semibold flex items-center gap-1 hover:bg-[var(--bg-hover)]"
+                style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-primary)' }}
+              >
+                <FolderInput size={13} />
+                <span>Mover</span>
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await runBulkAction({
+                    action: 'trash',
+                    fileIds: Array.from(selectedFileIds),
+                    folderIds: Array.from(selectedFolderIds),
+                  });
+                  clearSelection();
+                  await refreshOverview();
+                  showToast('Movidos para a lixeira.');
+                }}
+                aria-label="Excluir selecionados"
+                title="Mover para lixeira"
+                className="h-8 px-3 rounded-full text-xs font-semibold bg-red-600 text-white"
+              >
+                Excluir
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={clearSelection}
+            aria-label="Limpar seleção"
+            className="w-8 h-8 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {/* ================= DESKTOP SINGLE FLOATING CREATION & TOOLS DOCK ================= */}
+      {/* ZERO duplicated buttons: Upload, New Folder, New Note & Tools live EXCLUSIVELY here */}
+      <div
+        aria-label="Barra flutuante de criação e ferramentas"
+        className="hidden md:flex fixed bottom-5 left-1/2 -translate-x-1/2 z-30 items-center gap-1 p-1.5 rounded-full floating-dock"
+      >
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          title="Enviar arquivo (U)"
+          aria-label="Enviar arquivo"
+          className="h-10 px-4 rounded-full btn-accent text-xs font-semibold flex items-center gap-1.5 active:scale-95 transition-transform whitespace-nowrap"
+        >
+          <Upload size={15} />
+          <span>Enviar</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setFolderModal({ open: true, mode: 'create', folder: null })}
+          title="Nova pasta personalizada"
+          aria-label="Nova pasta"
+          className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] active:scale-95 transition-all"
+          style={{ color: 'var(--text-primary)' }}
+        >
+          <FolderPlus size={17} />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setNoteModalOpen(true)}
+          title="Nova nota (N)"
+          aria-label="Nova nota"
+          className="w-10 h-10 rounded-full flex items-center justify-center hover:bg-[var(--bg-hover)] active:scale-95 transition-all"
+          style={{ color: 'var(--text-primary)' }}
+        >
+          <FilePlus2 size={17} />
+        </button>
+
+        <div className="w-px h-5 mx-0.5" style={{ backgroundColor: 'var(--border-color)' }} />
+
+        <div className="relative" onClick={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            onClick={() => {
+              const next = !showToolsMenu;
+              closeAllMenus();
+              setShowToolsMenu(next);
+            }}
+            title="Ferramentas"
+            aria-label="Abrir ferramentas"
+            className="h-10 px-3.5 rounded-full flex items-center gap-1.5 text-xs font-semibold hover:bg-[var(--bg-hover)] active:scale-95 transition-all whitespace-nowrap"
+            style={{
+              backgroundColor: showToolsMenu ? 'var(--accent-soft)' : 'transparent',
+              color: showToolsMenu ? 'var(--accent)' : 'var(--text-primary)',
+            }}
+          >
+            <Wrench size={15} />
+            <span>Ferramentas</span>
+          </button>
+
+          {showToolsMenu && (
+            <div className="absolute right-0 bottom-14 z-40 w-64 rounded-3xl floating-popover p-2 space-y-0.5 animate-sheet-up">
+              <ToolMenuItem
+                icon={Search}
+                label="Busca e comandos rápidos"
+                shortcut="⌘K"
+                onClick={() => {
+                  setShowToolsMenu(false);
+                  setCommandPaletteOpen(true);
+                }}
+              />
+              {isFileBrowseSection && (
+                <ToolMenuItem
+                  icon={CheckSquare}
+                  label="Selecionar tudo nesta tela"
+                  onClick={() => {
+                    setShowToolsMenu(false);
+                    handleSelectAllVisible();
+                  }}
+                />
+              )}
+              <ToolMenuItem
+                icon={ShieldCheck}
+                label="Resumo e integridade"
+                onClick={() => {
+                  setShowToolsMenu(false);
+                  setDiagnosticsOpen(true);
+                }}
+              />
+              <ToolMenuItem
+                icon={Download}
+                label="Exportar catálogo (.json)"
+                onClick={() => {
+                  setShowToolsMenu(false);
+                  handleExportCatalog();
+                }}
+              />
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ================= MOBILE FLOATING CAPSULE NAVIGATION (58px + 10px gap) ================= */}
+      {/* Combined mobile chrome: (8 + 46 = 54px) + (10 + 58 = 68px) = 122px (14.4% of 844px <= 15%) */}
+      <nav
+        aria-label="Navegação móvel"
+        className="md:hidden fixed bottom-2.5 left-3 right-3 z-40 h-[58px] px-1.5 rounded-full floating-dock grid grid-cols-5 items-center"
+      >
+        <MobileTab
+          icon={Cloud}
+          label="Drive"
+          active={section === 'drive'}
+          onClick={() => {
+            setSection('drive');
+            clearSelection();
+          }}
+        />
+        <MobileTab
+          icon={Share2}
+          label="Links"
+          active={section === 'shared'}
+          onClick={() => setSection('shared')}
+        />
+        <div className="flex items-center justify-center">
+          <button
+            type="button"
+            onClick={() => setShowCreateSheet(true)}
+            aria-label="Ações e ferramentas"
+            className="w-11 h-11 rounded-full btn-accent flex items-center justify-center shadow-md active:scale-95 transition-transform"
+          >
+            <Plus size={21} strokeWidth={2.4} />
+          </button>
+        </div>
+        <MobileTab
+          icon={Activity}
+          label="Acessos"
+          active={section === 'activity'}
+          onClick={() => setSection('activity')}
+        />
+        <MobileTab
+          icon={Settings}
+          label="Ajustes"
+          active={section === 'settings'}
+          onClick={() => setSection('settings')}
+        />
+      </nav>
+
+      {/* Mobile Floating Actions, Navigation & Tools Sheet */}
+      {showCreateSheet && (
+        <div
+          className="md:hidden fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-end p-2.5 animate-fade-in"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowCreateSheet(false);
+          }}
+        >
+          <div className="w-full rounded-3xl floating-popover p-4 pb-5 space-y-3 animate-sheet-up max-h-[82dvh] overflow-y-auto">
+            <div className="flex items-center justify-between px-1">
+              <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                Criar e ferramentas
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowCreateSheet(false)}
+                aria-label="Fechar"
+                className="w-8 h-8 rounded-full flex items-center justify-center"
+                style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-muted)' }}
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            {/* Primary creation grid */}
+            <div className="grid grid-cols-3 gap-2">
+              <SheetGridAction
+                icon={Upload}
+                label="Enviar"
+                accent
+                onClick={() => {
+                  setShowCreateSheet(false);
+                  fileInputRef.current?.click();
+                }}
+              />
+              <SheetGridAction
+                icon={FolderPlus}
+                label="Nova pasta"
+                onClick={() => {
+                  setShowCreateSheet(false);
+                  setFolderModal({ open: true, mode: 'create', folder: null });
+                }}
+              />
+              <SheetGridAction
+                icon={FilePlus2}
+                label="Nova nota"
+                onClick={() => {
+                  setShowCreateSheet(false);
+                  setNoteModalOpen(true);
+                }}
+              />
+            </div>
+
+            {/* Secondary sections not on bottom capsule */}
+            <div className="grid grid-cols-4 gap-1.5 pt-1">
+              {[
+                { id: 'recent' as const, label: 'Recentes', icon: Clock },
+                { id: 'starred' as const, label: 'Favoritos', icon: Star },
+                { id: 'storage' as const, label: 'Espaço', icon: HardDrive },
+                { id: 'trash' as const, label: 'Lixeira', icon: Trash2 },
+              ].map((nav) => {
+                const Icon = nav.icon;
+                return (
+                  <button
+                    key={nav.id}
+                    type="button"
+                    onClick={() => {
+                      setShowCreateSheet(false);
+                      setSection(nav.id);
+                      clearSelection();
+                    }}
+                    className="py-2.5 rounded-2xl flex flex-col items-center gap-1 hover:bg-[var(--bg-hover)]"
+                    style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-primary)' }}
+                  >
+                    <Icon size={16} />
+                    <span className="text-[11px] font-medium">{nav.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Useful floating tools */}
+            <div className="space-y-1 pt-1" style={{ borderTop: '1px solid var(--border-color)' }}>
+              <ToolMenuItem
+                icon={Search}
+                label="Busca rápida de arquivos e comandos"
+                onClick={() => {
+                  setShowCreateSheet(false);
+                  setCommandPaletteOpen(true);
+                }}
+              />
+              {isFileBrowseSection && (
+                <ToolMenuItem
+                  icon={CheckSquare}
+                  label="Selecionar todos os itens visíveis"
+                  onClick={() => {
+                    setShowCreateSheet(false);
+                    handleSelectAllVisible();
+                  }}
+                />
+              )}
+              <ToolMenuItem
+                icon={ShieldCheck}
+                label="Resumo e integridade do cofre"
+                onClick={() => {
+                  setShowCreateSheet(false);
+                  setDiagnosticsOpen(true);
+                }}
+              />
+              <ToolMenuItem
+                icon={Download}
+                label="Exportar catálogo (.json)"
+                onClick={() => {
+                  setShowCreateSheet(false);
+                  handleExportCatalog();
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Upload Progress Queue */}
+      {uploads.length > 0 && (
+        <div className="fixed bottom-20 md:bottom-20 right-4 z-40 w-72 space-y-2">
+          {uploads.map((u) => (
+            <div key={u.id} className="floating-popover rounded-2xl p-3 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-semibold truncate">{u.name}</span>
+                <span className="font-mono tabular-nums shrink-0" style={{ color: 'var(--text-muted)' }}>
+                  {u.status === 'done' ? 'Salvo' : u.status === 'error' ? 'Erro' : `${u.progress}%`}
+                </span>
+              </div>
+              <div className="h-1.5 rounded-full overflow-hidden surface-subtle">
+                <div
+                  className={`h-full transition-all ${
+                    u.status === 'error' ? 'bg-red-500' : u.status === 'done' ? 'bg-emerald-500' : ''
+                  }`}
+                  style={{
+                    width: `${u.progress}%`,
+                    backgroundColor: u.status === 'uploading' ? 'var(--accent)' : undefined,
+                  }}
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Toast Feedback */}
+      {toast && (
+        <div
+          role="status"
+          className="fixed bottom-[78px] md:bottom-[76px] left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-slate-900 dark:bg-white text-white dark:text-slate-900 text-xs font-semibold shadow-xl animate-fade-in whitespace-nowrap"
+        >
+          {toast}
+        </div>
+      )}
+
+      {/* ================= FLOATING MODALS & TOOLS ================= */}
+      <CommandPaletteModal
+        open={commandPaletteOpen}
+        folders={allFolders}
+        files={allFiles}
+        isDark={isDark}
+        onClose={() => setCommandPaletteOpen(false)}
+        onNavigateSection={(sec) => {
+          setSection(sec);
+          clearSelection();
+        }}
+        onOpenFolder={(folder) => {
+          setSection('drive');
+          setCurrentFolderId(folder.id);
+          clearSelection();
+        }}
+        onOpenFile={(file) => setPreviewFile(file)}
+        onSetViewMode={(mode) => {
+          setViewMode(mode);
+          void handleUpdatePreferences({ defaultViewMode: mode });
+        }}
+        onToggleTheme={() =>
+          void handleUpdatePreferences({ theme: isDark ? 'light' : 'dark' })
+        }
+        onUpload={() => fileInputRef.current?.click()}
+        onNewFolder={() => setFolderModal({ open: true, mode: 'create', folder: null })}
+        onNewNote={() => setNoteModalOpen(true)}
+        onExportCatalog={handleExportCatalog}
+        onOpenDiagnostics={() => setDiagnosticsOpen(true)}
+      />
+
+      <VaultDiagnosticsModal
+        open={diagnosticsOpen}
+        files={allFiles}
+        folders={allFolders}
+        shares={allShares}
+        summary={summary}
+        onClose={() => setDiagnosticsOpen(false)}
+        onOpenSection={(sec) => setSection(sec)}
+        onExportCatalog={handleExportCatalog}
+      />
+
+      <FolderCustomizerModal
+        open={folderModal.open}
+        mode={folderModal.mode}
+        initialFolder={folderModal.folder}
+        folderStyle={prefs.folderStyle}
+        onClose={() => setFolderModal({ open: false, mode: 'create', folder: null })}
+        onSave={async (payload) => {
+          if (folderModal.mode === 'create') {
+            await createFolder({ ...payload, parentId: currentFolderId });
+            showToast(`Pasta “${payload.name}” criada.`);
+          } else if (folderModal.folder) {
+            await updateFolder(folderModal.folder.id, payload);
+            showToast(`Pasta “${payload.name}” atualizada.`);
+          }
+          await refreshOverview();
+        }}
+      />
+
+      <NewNoteModal
+        open={noteModalOpen}
+        onClose={() => setNoteModalOpen(false)}
+        onCreate={async (payload) => {
+          await createNote({ ...payload, folderId: section === 'drive' ? currentFolderId : null });
+          await refreshOverview();
+          showToast('Nota preservada na sua nuvem.');
+        }}
+      />
+
+      <FilePreviewModal
+        file={previewFile}
+        onClose={() => setPreviewFile(null)}
+        onShare={(f) => {
+          setPreviewFile(null);
+          setShareModalFile(f);
+        }}
+        onToggleStar={async (f) => {
+          const updated = await updateFileMeta(f.id, { starred: !f.starred });
+          setPreviewFile(updated);
+          await refreshOverview();
+        }}
+        onFileUpdated={(updated) => {
+          setPreviewFile(updated);
+          void refreshOverview();
+          showToast('Alterações salvas e verificadas.');
+        }}
+      />
+
+      <ShareModal
+        file={shareModalFile}
+        shares={allShares}
+        accessLogs={allLogs}
+        ownerPreferences={user.preferences}
+        onClose={() => setShareModalFile(null)}
+        onChanged={refreshOverview}
+        onOpenPublicPreview={(token) => {
+          setShareModalFile(null);
+          window.location.hash = `/share/${token}`;
+          setShareToken(token);
+        }}
+      />
+
+      <RenameModal
+        open={Boolean(renameTarget)}
+        itemLabel="arquivo"
+        initialName={renameTarget?.item.name || ''}
+        initialDescription={renameTarget?.item.description || ''}
+        onClose={() => setRenameTarget(null)}
+        onSave={async (name, description) => {
+          if (!renameTarget) return;
+          await updateFileMeta(renameTarget.item.id, { name, description });
+          await refreshOverview();
+          showToast('Arquivo atualizado.');
+        }}
+      />
+
+      <MoveModal
+        open={Boolean(moveTarget)}
+        folders={allFolders}
+        excludeFolderIds={moveTarget?.excludeFolderIds}
+        folderStyle={prefs.folderStyle}
+        onClose={() => setMoveTarget(null)}
+        onMove={async (targetFolderId) => {
+          if (!moveTarget) return;
+          await runBulkAction({
+            action: 'move',
+            fileIds: moveTarget.fileIds,
+            folderIds: moveTarget.folderIds,
+            targetFolderId,
+          });
+          clearSelection();
+          await refreshOverview();
+          showToast('Itens movidos com sucesso.');
+        }}
+      />
+
+      <ConfirmDeleteModal
+        open={Boolean(confirmTarget)}
+        title={confirmTarget?.title || ''}
+        message={confirmTarget?.message || ''}
+        confirmLabel={confirmTarget?.confirmLabel}
+        onClose={() => setConfirmTarget(null)}
+        onConfirm={async () => {
+          if (confirmTarget) await confirmTarget.onConfirm();
+        }}
+      />
+
+      <AvatarCropperModal
+        open={Boolean(avatarCropFile)}
+        file={avatarCropFile}
+        onClose={() => setAvatarCropFile(null)}
+        onConfirm={async (dataUrl) => {
+          const updated = await updateProfile({ avatarUrl: dataUrl });
+          setUser(updated);
+          showToast('Foto de perfil atualizada!');
+        }}
+      />
+    </div>
+  );
+}
+
+const MobileTab: React.FC<{
+  icon: React.ComponentType<{ size?: number }>;
+  label: string;
+  active: boolean;
+  onClick: () => void;
+}> = ({ icon: Icon, label, active, onClick }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className="flex flex-col items-center justify-center min-h-[44px] gap-0.5 transition-colors"
+    style={{ color: active ? 'var(--accent)' : 'var(--text-muted)' }}
+  >
+    <Icon size={19} />
+    <span className="text-[10px] font-semibold tracking-tight">{label}</span>
+  </button>
+);
+
+const ToolMenuItem: React.FC<{
+  icon: React.ComponentType<{ size?: number }>;
+  label: string;
+  shortcut?: string;
+  onClick: () => void;
+}> = ({ icon: Icon, label, shortcut, onClick }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className="w-full h-10 px-3 rounded-2xl flex items-center justify-between gap-2.5 text-left text-xs font-medium hover:bg-[var(--bg-hover)] transition-colors"
+    style={{ color: 'var(--text-primary)' }}
+  >
+    <span className="flex items-center gap-2.5 min-w-0">
+      <Icon size={15} />
+      <span className="truncate">{label}</span>
+    </span>
+    {shortcut && (
+      <kbd
+        className="text-[10px] font-mono px-1.5 py-0.5 rounded shrink-0"
+        style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-muted)' }}
+      >
+        {shortcut}
+      </kbd>
+    )}
+  </button>
+);
+
+const SheetGridAction: React.FC<{
+  icon: React.ComponentType<{ size?: number }>;
+  label: string;
+  accent?: boolean;
+  onClick: () => void;
+}> = ({ icon: Icon, label, accent, onClick }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className={`py-3.5 rounded-2xl flex flex-col items-center justify-center gap-1.5 text-xs font-semibold active:scale-95 transition-transform ${
+      accent ? 'btn-accent shadow-sm' : 'hover:bg-[var(--bg-hover)]'
+    }`}
+    style={accent ? undefined : { backgroundColor: 'var(--bg-subtle)', color: 'var(--text-primary)' }}
+  >
+    <Icon size={18} />
+    <span>{label}</span>
+  </button>
+);

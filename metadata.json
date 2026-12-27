@@ -1,0 +1,6 @@
+{
+  "name": "Pappo Cloud",
+  "description": "Nuvem privada de arquivos com preservação por código interno, pastas personalizadas com milhares de ícones, 7 modos de visualização, links com controle de permissão e registro de acessos em tempo real.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
