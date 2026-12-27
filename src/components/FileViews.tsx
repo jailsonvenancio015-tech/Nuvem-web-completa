@@ -314,9 +314,16 @@ export const FileViews: React.FC<FileViewsProps> = ({
                       <button
                         key={folder.id}
                         type="button"
+                        data-folder-id={folder.id}
                         onClick={() => setColumnPath((prev) => [...prev.slice(0, colIdx), folder.id])}
                         onDoubleClick={() => onOpenFolder(folder)}
-                        className="w-full min-h-[44px] px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                        onAuxClick={(e) => {
+                          if (e.button === 1) {
+                            e.preventDefault();
+                            onOpenFolder(folder);
+                          }
+                        }}
+                        className="w-full min-h-[44px] px-2.5 py-2 rounded-xl flex items-center justify-between gap-2 text-left transition-colors hover:bg-[var(--bg-hover)] cursor-pointer"
                         style={{
                           backgroundColor: isSelected ? 'var(--accent-soft)' : 'transparent',
                         }}
@@ -341,8 +348,15 @@ export const FileViews: React.FC<FileViewsProps> = ({
                     <button
                       key={file.id}
                       type="button"
+                      data-file-id={file.id}
                       onClick={() => onOpenFile(file)}
-                      className="w-full min-h-[44px] px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-left hover:bg-[var(--bg-hover)] transition-colors"
+                      onAuxClick={(e) => {
+                        if (e.button === 1) {
+                          e.preventDefault();
+                          onOpenFile(file);
+                        }
+                      }}
+                      className="w-full min-h-[44px] px-2.5 py-2 rounded-xl flex items-center gap-2.5 text-left hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
                     >
                       <div className="w-6 h-6 rounded-md overflow-hidden shrink-0">
                         <FileThumbnail file={file} />
@@ -389,8 +403,15 @@ export const FileViews: React.FC<FileViewsProps> = ({
             return (
               <div
                 key={folder.id}
+                data-folder-id={folder.id}
                 {...folderDropProps(folder)}
-                className={`relative grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1fr)_110px_110px_130px_84px] items-center gap-3 px-3 sm:px-4 transition-colors ${
+                onAuxClick={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault();
+                    onOpenFolder(folder);
+                  }
+                }}
+                className={`relative grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1fr)_110px_110px_130px_84px] items-center gap-3 px-3 sm:px-4 transition-colors cursor-pointer ${
                   compact ? 'min-h-[46px] py-1.5' : 'min-h-[58px] py-2.5'
                 } hover:bg-[var(--bg-hover)]`}
                 style={{
@@ -484,9 +505,16 @@ export const FileViews: React.FC<FileViewsProps> = ({
             return (
               <div
                 key={file.id}
+                data-file-id={file.id}
                 draggable={!isTrash}
                 onDragStart={(e) => handleDragStartFile(e, file)}
-                className={`relative grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1fr)_110px_110px_130px_84px] items-center gap-3 px-3 sm:px-4 transition-colors ${
+                onAuxClick={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault();
+                    onOpenFile(file);
+                  }
+                }}
+                className={`relative grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1fr)_110px_110px_130px_84px] items-center gap-3 px-3 sm:px-4 transition-colors cursor-pointer ${
                   compact ? 'min-h-[46px] py-1.5' : 'min-h-[58px] py-2.5'
                 } hover:bg-[var(--bg-hover)]`}
                 style={{
@@ -575,8 +603,15 @@ export const FileViews: React.FC<FileViewsProps> = ({
             {folders.map((folder) => (
               <div
                 key={folder.id}
+                data-folder-id={folder.id}
                 {...folderDropProps(folder)}
-                className="relative surface-card p-3 flex items-center gap-3 hover:border-[var(--border-strong)] transition-colors"
+                onAuxClick={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault();
+                    onOpenFolder(folder);
+                  }
+                }}
+                className="relative surface-card p-3 flex items-center gap-3 hover:border-[var(--border-strong)] transition-colors cursor-pointer"
                 style={{
                   borderColor: dragOverFolderId === folder.id ? 'var(--accent)' : undefined,
                 }}
@@ -621,7 +656,14 @@ export const FileViews: React.FC<FileViewsProps> = ({
             {files.map((file) => (
               <div
                 key={file.id}
-                className="relative group rounded-2xl overflow-hidden aspect-[4/3] surface-card"
+                data-file-id={file.id}
+                onAuxClick={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault();
+                    onOpenFile(file);
+                  }
+                }}
+                className="relative group rounded-2xl overflow-hidden aspect-[4/3] surface-card cursor-pointer"
               >
                 <button
                   type="button"
@@ -693,8 +735,15 @@ export const FileViews: React.FC<FileViewsProps> = ({
               return (
                 <div
                   key={folder.id}
+                  data-folder-id={folder.id}
                   {...folderDropProps(folder)}
-                  className={`relative surface-card transition-all duration-150 hover:border-[var(--border-strong)] group ${
+                  onAuxClick={(e) => {
+                    if (e.button === 1) {
+                      e.preventDefault();
+                      onOpenFolder(folder);
+                    }
+                  }}
+                  className={`relative surface-card transition-all duration-150 hover:border-[var(--border-strong)] group cursor-pointer ${
                     viewMode === 'grid-compact' ? 'p-3' : viewMode === 'grid-large' ? 'p-5' : 'p-4'
                   }`}
                   style={{
@@ -777,9 +826,16 @@ export const FileViews: React.FC<FileViewsProps> = ({
               return (
                 <div
                   key={file.id}
+                  data-file-id={file.id}
                   draggable={!isTrash}
                   onDragStart={(e) => handleDragStartFile(e, file)}
-                  className="relative surface-card overflow-visible flex flex-col transition-all duration-150 hover:border-[var(--border-strong)] group"
+                  onAuxClick={(e) => {
+                    if (e.button === 1) {
+                      e.preventDefault();
+                      onOpenFile(file);
+                    }
+                  }}
+                  className="relative surface-card overflow-visible flex flex-col transition-all duration-150 hover:border-[var(--border-strong)] group cursor-pointer"
                   style={{
                     borderColor: selected ? 'var(--accent)' : 'var(--border-color)',
                     backgroundColor: selected ? 'var(--accent-soft)' : 'var(--bg-surface)',

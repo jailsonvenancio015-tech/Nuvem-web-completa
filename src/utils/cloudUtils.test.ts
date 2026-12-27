@@ -6,12 +6,15 @@ import {
   collectDescendantFolderIds,
   computeStorageSummary,
   contrastTextForHex,
+  DEFAULT_QUOTA_BYTES,
   detectDeviceLabel,
   filterAndSortItems,
   formatBytes,
   formatShareStyleLabel,
   formatTimeRemainingPtBr,
+  isRecipientAllowed,
   isShareAccessible,
+  normalizeRecipientList,
   validateStrongPassword,
 } from './cloudUtils';
 import type { CloudFile, CloudFolder, CloudShareRecord, ShareAccessLog } from '../types/cloud';
@@ -239,3 +242,21 @@ test('formats share expiration countdown and style labels', () => {
   assert.equal(formatShareStyleLabel('immersive'), 'Editorial escuro');
   assert.equal(formatShareStyleLabel(undefined), 'Cartão');
 });
+
+test('configures 2 TB default cloud quota and formats cleanly', () => {
+  const twoTb = 2 * 1024 * 1024 * 1024 * 1024;
+  assert.equal(DEFAULT_QUOTA_BYTES, twoTb);
+  assert.equal(formatBytes(DEFAULT_QUOTA_BYTES), '2 TB');
+  assert.equal(formatBytes(1024 * 1024 * 1024), '1 GB');
+});
+
+test('normalizes and enforces allowed share recipients', () => {
+  const list = normalizeRecipientList([' @MariaClara ', 'ana@exemplo.com', 'ANA@EXEMPLO.COM', '']);
+  assert.deepEqual(list, ['mariaclara', 'ana@exemplo.com']);
+  assert.equal(isRecipientAllowed([], ['qualquer@pessoa.com']), true);
+  assert.equal(isRecipientAllowed(list, ['@mariaclara']), true);
+  assert.equal(isRecipientAllowed(list, ['Ana@Exemplo.com']), true);
+  assert.equal(isRecipientAllowed(list, ['estranho@exemplo.com']), false);
+  assert.equal(isRecipientAllowed(list, ['']), false);
+});
+

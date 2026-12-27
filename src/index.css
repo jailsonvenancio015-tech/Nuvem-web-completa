@@ -135,11 +135,11 @@ html[data-density="comfortable"] {
 }
 
 .floating-popover {
-  background-color: color-mix(in srgb, var(--bg-surface) 98%, transparent);
-  border: 1px solid color-mix(in srgb, var(--border-color) 88%, transparent);
+  background-color: var(--bg-surface);
+  border: 1px solid color-mix(in srgb, var(--border-strong) 78%, transparent);
   backdrop-filter: blur(24px) saturate(145%);
   -webkit-backdrop-filter: blur(24px) saturate(145%);
-  box-shadow: 0 24px 56px -16px rgba(15, 23, 42, 0.24), 0 4px 14px rgba(15, 23, 42, 0.06);
+  box-shadow: 0 24px 56px -16px rgba(15, 23, 42, 0.24), 0 4px 14px rgba(15, 23, 42, 0.08);
 }
 
 html.dark .floating-panel,

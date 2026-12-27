@@ -10,7 +10,7 @@ import type {
   UserPreferences,
 } from '../types/cloud';
 
-export const DEFAULT_QUOTA_BYTES = 500 * 1024 * 1024; // 500 MB per local cloud account
+export const DEFAULT_QUOTA_BYTES = 2 * 1024 * 1024 * 1024 * 1024; // 2 TB per cloud account
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
   theme: 'light',
@@ -180,8 +180,51 @@ export function formatBytes(bytes: number): string {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   const exp = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
   const val = bytes / Math.pow(1024, exp);
-  const formatted = exp === 0 ? String(Math.round(val)) : val.toFixed(val >= 100 ? 0 : val >= 10 ? 1 : 2);
+  const isCleanInt = exp >= 3 && Math.abs(val - Math.round(val)) < 0.005;
+  const formatted =
+    exp === 0 || isCleanInt
+      ? String(Math.round(val))
+      : val.toFixed(val >= 100 ? 0 : val >= 10 ? 1 : 2);
   return `${formatted.replace('.', ',')} ${units[exp]}`;
+}
+
+export function normalizeRecipientEntry(raw: string): string {
+  const clean = (raw || '').trim().toLowerCase().replace(/^@+/, '');
+  return clean.slice(0, 120);
+}
+
+export function normalizeRecipientList(raw: unknown): string[] {
+  const list: string[] = Array.isArray(raw)
+    ? raw.map((item) => String(item || ''))
+    : typeof raw === 'string'
+    ? raw.split(/[\n,;]+/)
+    : [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of list) {
+    const norm = normalizeRecipientEntry(item);
+    if (norm.length >= 2 && !seen.has(norm)) {
+      seen.add(norm);
+      result.push(norm);
+      if (result.length >= 50) break;
+    }
+  }
+  return result;
+}
+
+export function isRecipientAllowed(
+  allowedRecipients: string[] | undefined,
+  candidateValues: Array<string | undefined | null>
+): boolean {
+  if (!allowedRecipients || allowedRecipients.length === 0) return true;
+  const allowedSet = new Set(allowedRecipients.map((r) => normalizeRecipientEntry(r)).filter(Boolean));
+  if (allowedSet.size === 0) return true;
+  for (const val of candidateValues) {
+    if (!val) continue;
+    const norm = normalizeRecipientEntry(val);
+    if (norm && allowedSet.has(norm)) return true;
+  }
+  return false;
 }
 
 export function formatRelativePtBr(timestamp: number, now = Date.now()): string {

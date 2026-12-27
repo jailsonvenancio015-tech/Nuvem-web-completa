@@ -17,7 +17,9 @@ import {
   detectDeviceLabel,
   extractExtension,
   isDangerousInlineMime,
+  isRecipientAllowed,
   isShareAccessible,
+  normalizeRecipientList,
   validateStrongPassword,
 } from './src/utils/cloudUtils.ts';
 import type {
@@ -64,6 +66,36 @@ const SESSION_COOKIE_NAME = 'pappo_session';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 14; // 14 days
 
 const DEMO_USER_HANDLE = 'mariaclara';
+const SHARE_GRANT_SECRET =
+  process.env.SHARE_GRANT_SECRET || crypto.randomBytes(32).toString('hex');
+const SHARE_GRANT_TTL_MS = 1000 * 60 * 60 * 6; // 6 hours
+
+function signShareGrant(token: string, ttlMs = SHARE_GRANT_TTL_MS): string {
+  const exp = Date.now() + ttlMs;
+  const payload = `${token}.${exp}`;
+  const sig = crypto
+    .createHmac('sha256', SHARE_GRANT_SECRET)
+    .update(payload)
+    .digest('base64url');
+  return `${exp}.${sig}`;
+}
+
+function verifyShareGrant(token: string, grant: string): boolean {
+  if (!token || !grant) return false;
+  const parts = grant.split('.');
+  if (parts.length !== 2) return false;
+  const exp = Number(parts[0]);
+  const sig = parts[1];
+  if (!Number.isFinite(exp) || exp <= Date.now() || !sig) return false;
+  const expected = crypto
+    .createHmac('sha256', SHARE_GRANT_SECRET)
+    .update(`${token}.${exp}`)
+    .digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
 
 function ensureDirs(): void {
   fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -91,8 +123,14 @@ function loadDatabase(): CloudDatabase {
   try {
     const raw = fs.readFileSync(DB_PATH, 'utf8');
     const parsed = JSON.parse(raw) as Partial<CloudDatabase>;
+    const users = Array.isArray(parsed.users)
+      ? parsed.users.map((u) => ({
+          ...u,
+          quotaBytes: Math.max(Number(u.quotaBytes) || 0, DEFAULT_QUOTA_BYTES),
+        }))
+      : [];
     return {
-      users: Array.isArray(parsed.users) ? parsed.users : [],
+      users,
       sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
       folders: Array.isArray(parsed.folders) ? parsed.folders : [],
       files: Array.isArray(parsed.files) ? parsed.files : [],
@@ -310,6 +348,16 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): voi
   req.user = user;
   req.sessionTokenHash = tHash;
   next();
+}
+
+function getAuthedUserOptional(req: Request): StoredUser | null {
+  const { token } = extractToken(req);
+  if (!token) return null;
+  const tHash = hashToken(token);
+  const now = Date.now();
+  const session = db.sessions.find((s) => s.tokenHash === tHash && s.expiresAt > now);
+  if (!session) return null;
+  return db.users.find((u) => u.id === session.userId) || null;
 }
 
 function sanitizeHandle(raw: string): string {
@@ -1650,6 +1698,7 @@ async function startServer(): Promise<void> {
       ownerId: user.id,
       label: String(req.body?.label || `Link de ${file.name}`).trim().slice(0, 120),
       recipientHint: String(req.body?.recipientHint || '').trim().slice(0, 120),
+      allowedRecipients: normalizeRecipientList(req.body?.allowedRecipients),
       accessLevel,
       stylePreset,
       accentColor,
@@ -1701,6 +1750,9 @@ async function startServer(): Promise<void> {
     }
     if (typeof req.body?.recipientHint === 'string') {
       share.recipientHint = req.body.recipientHint.trim().slice(0, 120);
+    }
+    if (req.body?.allowedRecipients !== undefined) {
+      share.allowedRecipients = normalizeRecipientList(req.body.allowedRecipients);
     }
     if (req.body?.expiresAt !== undefined) {
       if (req.body.expiresAt === null) {
@@ -1771,6 +1823,7 @@ async function startServer(): Promise<void> {
           share.requireVisitorName !== undefined
             ? share.requireVisitorName
             : ownerPrefs.defaultRequireVisitorName,
+        restrictedAccess: Boolean(share.allowedRecipients && share.allowedRecipients.length > 0),
         active: share.active,
         expiresAt: share.expiresAt,
         maxViews: share.maxViews,
@@ -1816,6 +1869,27 @@ async function startServer(): Promise<void> {
 
     const viewerName = String(req.body?.viewerName || 'Visitante').trim().slice(0, 80) || 'Visitante';
     const viewerEmail = String(req.body?.viewerEmail || '').trim().slice(0, 120);
+    const authedUser = getAuthedUserOptional(req);
+    const isOwner = authedUser?.id === share.ownerId;
+    const isRestricted = Boolean(share.allowedRecipients && share.allowedRecipients.length > 0);
+
+    if (isRestricted && !isOwner) {
+      const candidates = [
+        viewerEmail,
+        viewerName,
+        authedUser?.handle || '',
+        authedUser?.name || '',
+      ];
+      if (!isRecipientAllowed(share.allowedRecipients, candidates)) {
+        res.status(403).json({
+          ok: false,
+          error:
+            'Acesso restrito. Este arquivo só pode ser aberto por pessoas permitidas pelo proprietário.',
+        });
+        return;
+      }
+    }
+
     const now = Date.now();
 
     const log: ShareAccessLog = {
@@ -1839,7 +1913,12 @@ async function startServer(): Promise<void> {
     share.updatedAt = now;
     saveDatabase();
 
-    res.status(201).json({ ok: true, logId: log.id, accessedAt: log.accessedAt });
+    res.status(201).json({
+      ok: true,
+      logId: log.id,
+      accessedAt: log.accessedAt,
+      grantToken: signShareGrant(share.token),
+    });
   });
 
   app.get('/api/public/share/:token/file', async (req, res) => {
@@ -1859,6 +1938,18 @@ async function startServer(): Promise<void> {
       if (isDownload && share.accessLevel !== 'download') {
         res.status(403).json({ ok: false, error: 'Download desabilitado pelo proprietário.' });
         return;
+      }
+      if (share.allowedRecipients && share.allowedRecipients.length > 0) {
+        const authedUser = getAuthedUserOptional(req);
+        const isOwner = authedUser?.id === share.ownerId;
+        const grant = String(req.query.grant || '');
+        if (!isOwner && !verifyShareGrant(share.token, grant)) {
+          res.status(403).json({
+            ok: false,
+            error: 'Autorização necessária para acessar este arquivo restrito.',
+          });
+          return;
+        }
       }
       const file = db.files.find((f) => f.id === share.fileId && f.trashedAt === null);
       if (!file) {

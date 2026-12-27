@@ -7,6 +7,7 @@ import {
   Eye,
   HardDrive,
   Link2,
+  Lock,
   Pause,
   Play,
   Search,
@@ -443,6 +444,34 @@ export const StorageOverviewView: React.FC<{
               100% íntegro
             </p>
           </div>
+        </div>
+      </div>
+
+      {/* Vault Registry Summary (2 TB internal encoded packet storage) */}
+      <div className="surface-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-start gap-3.5 min-w-0">
+          <div
+            className="w-10 h-10 rounded-2xl flex items-center justify-center shrink-0"
+            style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+          >
+            <Lock size={18} />
+          </div>
+          <div className="min-w-0 space-y-1">
+            <h3 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+              Registro do Cofre · Capacidade 2 TB
+            </h3>
+            <p className="text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+              Cada arquivo enviado é convertido em pacote interno codificado e registrado sob a sua conta. Somente você e as pessoas explicitamente autorizadas nos links de envio podem acessá-los.
+            </p>
+          </div>
+        </div>
+        <div className="flex sm:flex-col items-center sm:items-end justify-between gap-1 shrink-0 text-right font-mono tabular-nums">
+          <span className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+            {summary.fileCount} {summary.fileCount === 1 ? 'registro' : 'registros'}
+          </span>
+          <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            {formatBytes(summary.quotaBytes)} total
+          </span>
         </div>
       </div>
 

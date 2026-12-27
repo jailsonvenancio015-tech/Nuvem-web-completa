@@ -10,6 +10,8 @@ import {
   Cloud,
   Columns,
   Copy,
+  Download,
+  Eye,
   FilePlus2,
   FolderInput,
   FolderKanban,
@@ -23,8 +25,11 @@ import {
   Loader2,
   LogOut,
   Moon,
+  Palette,
+  Pencil,
   Plus,
   Replace,
+  RotateCcw,
   Rows3,
   Search,
   Settings,
@@ -103,6 +108,7 @@ import {
   VaultDiagnosticsModal,
 } from './components/FloatingTools';
 import { ToolsSuiteModal, type ToolsTab } from './components/ToolsSuiteModal';
+import { ContextMenu, type ContextMenuItem } from './components/ContextMenu';
 
 interface UploadTask {
   id: string;
@@ -197,6 +203,34 @@ export default function App() {
   const [draggingOverApp, setDraggingOverApp] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
+  // Global mouse integration: right-click context menu & marquee/lasso selection
+  const [contextMenu, setContextMenu] = useState<{
+    open: boolean;
+    x: number;
+    y: number;
+    targetType: 'workspace' | 'folder' | 'file';
+    targetId: string | null;
+  }>({
+    open: false,
+    x: 0,
+    y: 0,
+    targetType: 'workspace',
+    targetId: null,
+  });
+  const [lassoRect, setLassoRect] = useState<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  } | null>(null);
+
+  // Internal navigation history stack for mouse thumb Back (3) / Forward (4)
+  const navHistoryRef = useRef<Array<{ section: CloudSection; folderId: string | null }>>([
+    { section: 'drive', folderId: null },
+  ]);
+  const navIndexRef = useRef(0);
+  const isPoppingHistoryRef = useRef(false);
+  const workspaceMainRef = useRef<HTMLElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -212,6 +246,7 @@ export default function App() {
     setShowToolsMenu(false);
     setShowAccountMenu(false);
     setShowMenuBubble(false);
+    setContextMenu((prev) => (prev.open ? { ...prev, open: false } : prev));
   }, []);
 
   // Listen for hash changes (#/share/:token)
@@ -296,6 +331,117 @@ export default function App() {
     window.addEventListener('keydown', combined);
     return () => window.removeEventListener('keydown', combined);
   }, [user, shareToken, closeAllMenus, section, currentFolderId, overview]);
+
+  // Record section/folder navigation into internal history for mouse thumb buttons
+  useEffect(() => {
+    if (!user || shareToken) return;
+    if (isPoppingHistoryRef.current) {
+      isPoppingHistoryRef.current = false;
+      return;
+    }
+    const hist = navHistoryRef.current;
+    const cur = hist[navIndexRef.current];
+    if (cur && cur.section === section && cur.folderId === currentFolderId) return;
+    const trimmed = hist.slice(0, navIndexRef.current + 1);
+    trimmed.push({ section, folderId: currentFolderId });
+    if (trimmed.length > 40) trimmed.shift();
+    navHistoryRef.current = trimmed;
+    navIndexRef.current = trimmed.length - 1;
+  }, [section, currentFolderId, user, shareToken]);
+
+  // Global mouse thumb Back (button 3) and Forward (button 4) buttons
+  useEffect(() => {
+    if (!user || shareToken) return;
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button === 3) {
+        // Mouse Back button: close active overlay/preview/menu first, then navigate history back
+        if (contextMenu.open) {
+          e.preventDefault();
+          setContextMenu((prev) => ({ ...prev, open: false }));
+          return;
+        }
+        if (previewFile) {
+          e.preventDefault();
+          setPreviewFile(null);
+          return;
+        }
+        if (shareModalFile) {
+          e.preventDefault();
+          setShareModalFile(null);
+          return;
+        }
+        if (folderModal.open) {
+          e.preventDefault();
+          setFolderModal((prev) => ({ ...prev, open: false }));
+          return;
+        }
+        if (noteModalOpen) {
+          e.preventDefault();
+          setNoteModalOpen(false);
+          return;
+        }
+        if (toolsSuite.open) {
+          e.preventDefault();
+          setToolsSuite((prev) => ({ ...prev, open: false }));
+          return;
+        }
+        if (commandPaletteOpen) {
+          e.preventDefault();
+          setCommandPaletteOpen(false);
+          return;
+        }
+        if (showMenuBubble) {
+          e.preventDefault();
+          setShowMenuBubble(false);
+          return;
+        }
+        if (navIndexRef.current > 0) {
+          e.preventDefault();
+          navIndexRef.current -= 1;
+          const prev = navHistoryRef.current[navIndexRef.current];
+          isPoppingHistoryRef.current = true;
+          setSection(prev.section);
+          setCurrentFolderId(prev.folderId);
+          setSelectedFileIds(new Set());
+          setSelectedFolderIds(new Set());
+        } else if (section === 'drive' && currentFolderId !== null) {
+          e.preventDefault();
+          const current = (overview?.folders || []).find((f) => f.id === currentFolderId);
+          setCurrentFolderId(current?.parentId ?? null);
+          setSelectedFileIds(new Set());
+          setSelectedFolderIds(new Set());
+        }
+      } else if (e.button === 4) {
+        // Mouse Forward button
+        if (navIndexRef.current < navHistoryRef.current.length - 1) {
+          e.preventDefault();
+          navIndexRef.current += 1;
+          const next = navHistoryRef.current[navIndexRef.current];
+          isPoppingHistoryRef.current = true;
+          setSection(next.section);
+          setCurrentFolderId(next.folderId);
+          setSelectedFileIds(new Set());
+          setSelectedFolderIds(new Set());
+        }
+      }
+    };
+    window.addEventListener('mouseup', onMouseUp);
+    return () => window.removeEventListener('mouseup', onMouseUp);
+  }, [
+    user,
+    shareToken,
+    contextMenu.open,
+    previewFile,
+    shareModalFile,
+    folderModal.open,
+    noteModalOpen,
+    toolsSuite.open,
+    commandPaletteOpen,
+    showMenuBubble,
+    section,
+    currentFolderId,
+    overview,
+  ]);
 
   // Apply theme, accent, density, font to <html>
   useEffect(() => {
@@ -604,10 +750,398 @@ export default function App() {
       ? 'Lixeira'
       : 'Configurações';
 
+  const handleWorkspaceContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+    // Preserve native menu on text inputs, selects, and editable elements
+    if (
+      target.closest('input, textarea, select, [contenteditable="true"]')
+    ) {
+      return;
+    }
+    e.preventDefault();
+    closeAllMenus();
+
+    const folderEl = target.closest('[data-folder-id]') as HTMLElement | null;
+    if (folderEl) {
+      const folderId = folderEl.getAttribute('data-folder-id');
+      if (folderId) {
+        setContextMenu({
+          open: true,
+          x: e.clientX,
+          y: e.clientY,
+          targetType: 'folder',
+          targetId: folderId,
+        });
+        return;
+      }
+    }
+
+    const fileEl = target.closest('[data-file-id]') as HTMLElement | null;
+    if (fileEl) {
+      const fileId = fileEl.getAttribute('data-file-id');
+      if (fileId) {
+        setContextMenu({
+          open: true,
+          x: e.clientX,
+          y: e.clientY,
+          targetType: 'file',
+          targetId: fileId,
+        });
+        return;
+      }
+    }
+
+    setContextMenu({
+      open: true,
+      x: e.clientX,
+      y: e.clientY,
+      targetType: 'workspace',
+      targetId: null,
+    });
+  };
+
+  const handleMarqueeMouseDown = (e: React.MouseEvent<HTMLElement>) => {
+    if (e.button !== 0 || !isFileBrowseSection) return;
+    const target = e.target as HTMLElement | null;
+    if (!target) return;
+    // Only start lasso selection on empty workspace canvas (not buttons, inputs, cards, popovers)
+    if (
+      target.closest(
+        'button, a, input, textarea, select, [role="dialog"], [role="menu"], [data-folder-id], [data-file-id]'
+      )
+    ) {
+      return;
+    }
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const additive = e.shiftKey || e.ctrlKey || e.metaKey;
+    const baseFolders = additive ? new Set(selectedFolderIds) : new Set<string>();
+    const baseFiles = additive ? new Set(selectedFileIds) : new Set<string>();
+    let moved = false;
+
+    const onMouseMove = (moveEvent: MouseEvent) => {
+      const dx = moveEvent.clientX - startX;
+      const dy = moveEvent.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) < 8) return;
+      moved = true;
+      moveEvent.preventDefault();
+
+      const left = Math.min(startX, moveEvent.clientX);
+      const top = Math.min(startY, moveEvent.clientY);
+      const width = Math.abs(dx);
+      const height = Math.abs(dy);
+      setLassoRect({ x: left, y: top, w: width, h: height });
+
+      const container = workspaceMainRef.current;
+      if (!container) return;
+
+      const nextFolders = new Set(baseFolders);
+      const nextFiles = new Set(baseFiles);
+
+      container.querySelectorAll<HTMLElement>('[data-folder-id]').forEach((el) => {
+        const id = el.getAttribute('data-folder-id');
+        if (!id) return;
+        const r = el.getBoundingClientRect();
+        const intersects =
+          r.left < left + width &&
+          r.right > left &&
+          r.top < top + height &&
+          r.bottom > top;
+        if (intersects) nextFolders.add(id);
+      });
+
+      container.querySelectorAll<HTMLElement>('[data-file-id]').forEach((el) => {
+        const id = el.getAttribute('data-file-id');
+        if (!id) return;
+        const r = el.getBoundingClientRect();
+        const intersects =
+          r.left < left + width &&
+          r.right > left &&
+          r.top < top + height &&
+          r.bottom > top;
+        if (intersects) nextFiles.add(id);
+      });
+
+      setSelectedFolderIds(nextFolders);
+      setSelectedFileIds(nextFiles);
+    };
+
+    const onMouseUp = () => {
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+      setLassoRect(null);
+      if (!moved && !additive) {
+        setSelectedFolderIds(new Set());
+        setSelectedFileIds(new Set());
+      }
+    };
+
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+  };
+
+  const contextMenuTitle =
+    contextMenu.targetType === 'folder'
+      ? allFolders.find((f) => f.id === contextMenu.targetId)?.name || 'Pasta'
+      : contextMenu.targetType === 'file'
+      ? allFiles.find((f) => f.id === contextMenu.targetId)?.name || 'Arquivo'
+      : activeSectionLabel;
+
+  const contextMenuItems: ContextMenuItem[] = (() => {
+    const isTrashSection = section === 'trash';
+    if (contextMenu.targetType === 'folder') {
+      const folder = allFolders.find((f) => f.id === contextMenu.targetId);
+      if (!folder) return [];
+      if (isTrashSection) {
+        return [
+          {
+            id: 'fld-restore',
+            label: 'Restaurar pasta',
+            icon: RotateCcw,
+            onSelect: async () => {
+              await updateFolder(folder.id, { trashed: false });
+              await refreshOverview();
+              showToast(`Pasta “${folder.name}” restaurada.`);
+            },
+          },
+          { id: 'fld-div-1', divider: true },
+          {
+            id: 'fld-delete',
+            label: 'Excluir definitivamente',
+            icon: Trash2,
+            danger: true,
+            onSelect: () =>
+              setConfirmTarget({
+                title: 'Excluir pasta definitivamente?',
+                message: `A pasta “${folder.name}” e todos os arquivos dentro dela serão apagados para sempre.`,
+                confirmLabel: 'Excluir para sempre',
+                onConfirm: async () => {
+                  await deleteFolderPermanent(folder.id);
+                  await refreshOverview();
+                  showToast('Pasta excluída.');
+                },
+              }),
+          },
+        ];
+      }
+      return [
+        {
+          id: 'fld-open',
+          label: 'Abrir pasta',
+          icon: FolderKanban,
+          onSelect: () => {
+            setSection('drive');
+            setCurrentFolderId(folder.id);
+            clearSelection();
+          },
+        },
+        {
+          id: 'fld-style',
+          label: 'Personalizar cor e ícone',
+          icon: Palette,
+          onSelect: () => setFolderModal({ open: true, mode: 'edit', folder }),
+        },
+        {
+          id: 'fld-star',
+          label: folder.starred ? 'Remover favorito' : 'Favoritar pasta',
+          icon: Star,
+          onSelect: async () => {
+            await updateFolder(folder.id, { starred: !folder.starred });
+            await refreshOverview();
+          },
+        },
+        {
+          id: 'fld-move',
+          label: 'Mover pasta',
+          icon: FolderInput,
+          onSelect: () =>
+            setMoveTarget({
+              fileIds: [],
+              folderIds: [folder.id],
+              excludeFolderIds: collectDescendantFolderIds(allFolders, folder.id),
+            }),
+        },
+        { id: 'fld-div', divider: true },
+        {
+          id: 'fld-trash',
+          label: 'Mover para lixeira',
+          icon: Trash2,
+          danger: true,
+          onSelect: async () => {
+            await updateFolder(folder.id, { trashed: true });
+            await refreshOverview();
+            showToast(`Pasta “${folder.name}” movida para a lixeira.`);
+          },
+        },
+      ];
+    }
+
+    if (contextMenu.targetType === 'file') {
+      const file = allFiles.find((f) => f.id === contextMenu.targetId);
+      if (!file) return [];
+      if (isTrashSection) {
+        return [
+          {
+            id: 'fil-restore',
+            label: 'Restaurar arquivo',
+            icon: RotateCcw,
+            onSelect: async () => {
+              await updateFileMeta(file.id, { trashed: false });
+              await refreshOverview();
+              showToast(`“${file.name}” restaurado.`);
+            },
+          },
+          { id: 'fil-div-1', divider: true },
+          {
+            id: 'fil-delete',
+            label: 'Excluir definitivamente',
+            icon: Trash2,
+            danger: true,
+            onSelect: () =>
+              setConfirmTarget({
+                title: 'Excluir arquivo definitivamente?',
+                message: `“${file.name}” será removido permanentemente do cofre.`,
+                confirmLabel: 'Excluir para sempre',
+                onConfirm: async () => {
+                  await deleteFilePermanent(file.id);
+                  await refreshOverview();
+                  showToast('Arquivo excluído.');
+                },
+              }),
+          },
+        ];
+      }
+      return [
+        {
+          id: 'fil-open',
+          label: 'Visualizar arquivo',
+          icon: Eye,
+          onSelect: () => setPreviewFile(file),
+        },
+        {
+          id: 'fil-share',
+          label: 'Compartilhar e acessos',
+          icon: Share2,
+          onSelect: () => setShareModalFile(file),
+        },
+        {
+          id: 'fil-download',
+          label: 'Baixar original',
+          icon: Download,
+          onSelect: () => void downloadOwnerFile(file),
+        },
+        { id: 'fil-div-a', divider: true },
+        {
+          id: 'fil-star',
+          label: file.starred ? 'Remover favorito' : 'Favoritar arquivo',
+          icon: Star,
+          onSelect: async () => {
+            await updateFileMeta(file.id, { starred: !file.starred });
+            await refreshOverview();
+          },
+        },
+        {
+          id: 'fil-rename',
+          label: 'Renomear',
+          icon: Pencil,
+          onSelect: () => setRenameTarget({ type: 'file', item: file }),
+        },
+        {
+          id: 'fil-move',
+          label: 'Mover para pasta',
+          icon: FolderInput,
+          onSelect: () =>
+            setMoveTarget({
+              fileIds: [file.id],
+              folderIds: [],
+              excludeFolderIds: new Set(),
+            }),
+        },
+        { id: 'fil-div-b', divider: true },
+        {
+          id: 'fil-trash',
+          label: 'Mover para lixeira',
+          icon: Trash2,
+          danger: true,
+          onSelect: async () => {
+            await updateFileMeta(file.id, { trashed: true });
+            await refreshOverview();
+            showToast(`“${file.name}” movido para a lixeira.`);
+          },
+        },
+      ];
+    }
+
+    // Empty workspace context menu
+    return [
+      {
+        id: 'ws-upload',
+        label: 'Enviar arquivos',
+        icon: Upload,
+        shortcut: 'U',
+        onSelect: () => fileInputRef.current?.click(),
+      },
+      {
+        id: 'ws-folder',
+        label: 'Nova pasta',
+        icon: FolderPlus,
+        onSelect: () => setFolderModal({ open: true, mode: 'create', folder: null }),
+      },
+      {
+        id: 'ws-note',
+        label: 'Nova nota',
+        icon: FilePlus2,
+        shortcut: 'N',
+        onSelect: () => setNoteModalOpen(true),
+      },
+      { id: 'ws-div-1', divider: true },
+      ...(isFileBrowseSection
+        ? [
+            {
+              id: 'ws-select-all',
+              label: 'Selecionar / limpar tudo',
+              icon: CheckSquare,
+              onSelect: handleSelectAllVisible,
+            },
+            {
+              id: 'ws-view',
+              label: 'Trocar visualização',
+              icon: LayoutGrid,
+              onSelect: () => {
+                const idx = VIEW_MODE_OPTIONS.findIndex((o) => o.id === viewMode);
+                const next = VIEW_MODE_OPTIONS[(idx + 1) % VIEW_MODE_OPTIONS.length];
+                setViewMode(next.id);
+                showToast(`Visualização: ${next.label}`);
+              },
+            },
+          ]
+        : []),
+      {
+        id: 'ws-tools',
+        label: 'Abrir ferramentas',
+        icon: Wrench,
+        shortcut: 'T',
+        onSelect: () => setToolsSuite({ open: true, tab: 'organize' }),
+      },
+      {
+        id: 'ws-storage',
+        label: 'Armazenamento (2 TB)',
+        icon: HardDrive,
+        onSelect: () => {
+          setSection('storage');
+          clearSelection();
+        },
+      },
+    ];
+  })();
+
   return (
     <div
       className="min-h-dvh w-full flex flex-col"
       style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
+      onContextMenu={handleWorkspaceContextMenu}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes('Files')) {
           e.preventDefault();
@@ -968,7 +1502,11 @@ export default function App() {
 
       {/* ================= AIRY SCROLLABLE CONTENT WITH BREATHING ROOM ================= */}
       <div className="flex-1 flex flex-col min-w-0">
-        <main className="flex-1 px-4 sm:px-6 md:px-10 pt-6 md:pt-9 pb-28 md:pb-32 max-w-[1200px] w-full mx-auto space-y-6 md:space-y-7">
+        <main
+          ref={workspaceMainRef}
+          onMouseDown={handleMarqueeMouseDown}
+          className="flex-1 px-4 sm:px-6 md:px-10 pt-6 md:pt-9 pb-28 md:pb-32 max-w-[1200px] w-full mx-auto space-y-6 md:space-y-7 select-none sm:select-auto"
+        >
           {section === 'shared' ? (
             <SharedLinksView
               shares={allShares}
@@ -2044,6 +2582,32 @@ export default function App() {
           setUser(updated);
           showToast('Foto de perfil atualizada!');
         }}
+      />
+
+      {/* Desktop Marquee / Lasso selection rectangle */}
+      {lassoRect && lassoRect.w > 4 && lassoRect.h > 4 && (
+        <div
+          aria-hidden="true"
+          className="fixed z-40 pointer-events-none rounded-lg"
+          style={{
+            left: `${lassoRect.x}px`,
+            top: `${lassoRect.y}px`,
+            width: `${lassoRect.w}px`,
+            height: `${lassoRect.h}px`,
+            backgroundColor: 'color-mix(in srgb, var(--accent) 14%, transparent)',
+            border: '1.5px solid var(--accent)',
+          }}
+        />
+      )}
+
+      {/* Global Right-Click Floating Context Menu */}
+      <ContextMenu
+        open={contextMenu.open}
+        x={contextMenu.x}
+        y={contextMenu.y}
+        title={contextMenuTitle}
+        items={contextMenuItems}
+        onClose={() => setContextMenu((prev) => ({ ...prev, open: false }))}
       />
     </div>
   );

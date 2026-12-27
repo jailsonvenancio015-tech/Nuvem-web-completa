@@ -354,6 +354,7 @@ export async function createShareLink(payload: {
   fileId: string;
   label: string;
   recipientHint?: string;
+  allowedRecipients?: string[];
   accessLevel: ShareAccessLevel;
   stylePreset?: 'minimal' | 'card' | 'immersive';
   accentColor?: string;
@@ -381,6 +382,7 @@ export async function updateShareLink(
     active: boolean;
     label: string;
     recipientHint: string;
+    allowedRecipients: string[];
     expiresInHours: number;
     expiresAt: number | null;
     maxViews: number | null;
@@ -423,12 +425,20 @@ export async function logPublicShareAccess(
   if (!res.ok || data.ok === false) {
     throw new Error(data.error || 'Acesso negado.');
   }
-  return data;
+  return data as { ok: true; logId: string; accessedAt: number; grantToken?: string };
 }
 
-export async function fetchPublicShareBlob(token: string, download = false): Promise<Blob> {
+export async function fetchPublicShareBlob(
+  token: string,
+  download = false,
+  grantToken?: string
+): Promise<Blob> {
+  const params = new URLSearchParams();
+  if (download) params.set('download', '1');
+  if (grantToken) params.set('grant', grantToken);
+  const qs = params.toString();
   const res = await fetch(
-    `/api/public/share/${encodeURIComponent(token)}/file${download ? '?download=1' : ''}`
+    `/api/public/share/${encodeURIComponent(token)}/file${qs ? `?${qs}` : ''}`
   );
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: 'Não foi possível carregar o arquivo.' }));

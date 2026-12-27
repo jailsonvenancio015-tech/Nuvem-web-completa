@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -58,6 +58,7 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
   const [showInfo, setShowInfo] = useState(false);
   const [integrity, setIntegrity] = useState<FileIntegrityInfo | null>(null);
   const [checkingIntegrity, setCheckingIntegrity] = useState(false);
+  const imageStageRef = useRef<HTMLDivElement | null>(null);
 
   const isEditableText =
     file && (file.category === 'text' || file.category === 'code');
@@ -112,6 +113,20 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [file, onClose]);
+
+  useEffect(() => {
+    const el = imageStageRef.current;
+    if (!el || !file || file.category !== 'image' || !blobUrl) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.2 : -0.2;
+      setZoom((z) =>
+        Math.max(0.5, Math.min(4, Number((z + delta).toFixed(2))))
+      );
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [file, blobUrl]);
 
   if (!file) return null;
 
@@ -244,29 +259,43 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
               <p className="text-sm text-slate-300">{error}</p>
             </div>
           ) : file.category === 'image' && blobUrl ? (
-            <div className="flex flex-col items-center gap-4 w-full h-full justify-center">
+            <div
+              ref={imageStageRef}
+              className="flex flex-col items-center gap-4 w-full h-full justify-center"
+            >
               <img
                 src={blobUrl}
                 alt={file.name}
                 referrerPolicy="no-referrer"
-                className="max-h-[76vh] max-w-full object-contain rounded-lg transition-transform duration-150 shadow-2xl"
+                title="Role o mouse para zoom · Duplo clique para alternar 100% / 200%"
+                onDoubleClick={() => setZoom((z) => (z > 1.1 ? 1 : 2))}
+                className={`max-h-[76vh] max-w-full object-contain rounded-lg transition-transform duration-150 shadow-2xl select-none ${
+                  zoom > 1.1 ? 'cursor-zoom-out' : 'cursor-zoom-in'
+                }`}
                 style={{ transform: `scale(${zoom}) rotate(${rotation}deg)` }}
               />
-              <div className="flex items-center gap-1.5 px-2 py-1.5 rounded-xl bg-black/55 border border-white/10">
+              <div className="flex items-center gap-1.5 px-2 py-1.5 rounded-full bg-black/55 border border-white/10 backdrop-blur-md">
                 <button
                   type="button"
                   onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
                   aria-label="Diminuir zoom"
-                  className="w-9 h-9 rounded-lg flex items-center justify-center hover:bg-white/10"
+                  className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/10 cursor-pointer"
                 >
                   <ZoomOut size={16} />
                 </button>
-                <span className="text-xs font-mono tabular-nums px-2">{Math.round(zoom * 100)}%</span>
                 <button
                   type="button"
-                  onClick={() => setZoom((z) => Math.min(3, Number((z + 0.25).toFixed(2))))}
+                  onClick={() => setZoom(1)}
+                  title="Redefinir zoom para 100%"
+                  className="text-xs font-mono tabular-nums px-2 h-8 rounded-full hover:bg-white/10 cursor-pointer"
+                >
+                  {Math.round(zoom * 100)}%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setZoom((z) => Math.min(4, Number((z + 0.25).toFixed(2))))}
                   aria-label="Aumentar zoom"
-                  className="w-9 h-9 rounded-lg flex items-center justify-center hover:bg-white/10"
+                  className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/10 cursor-pointer"
                 >
                   <ZoomIn size={16} />
                 </button>
@@ -274,7 +303,7 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({
                   type="button"
                   onClick={() => setRotation((r) => (r + 90) % 360)}
                   aria-label="Girar imagem"
-                  className="w-9 h-9 rounded-lg flex items-center justify-center hover:bg-white/10"
+                  className="w-9 h-9 rounded-full flex items-center justify-center hover:bg-white/10 cursor-pointer"
                 >
                   <RotateCw size={16} />
                 </button>

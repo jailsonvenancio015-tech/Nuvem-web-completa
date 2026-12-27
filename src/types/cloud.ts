@@ -141,6 +141,7 @@ export interface CloudShareRecord {
   accentColor?: string;
   welcomeMessage?: string;
   requireVisitorName?: boolean;
+  allowedRecipients?: string[];
   active: boolean;
   expiresAt: number | null;
   maxViews: number | null;
@@ -188,6 +189,7 @@ export interface PublicSharePayload {
     accentColor: string;
     welcomeMessage: string;
     requireVisitorName: boolean;
+    restrictedAccess: boolean;
     active: boolean;
     expiresAt: number | null;
     maxViews: number | null;

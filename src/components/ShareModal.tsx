@@ -7,6 +7,7 @@ import {
   ExternalLink,
   Eye,
   Link2,
+  Lock,
   Pause,
   Play,
   Plus,
@@ -26,6 +27,7 @@ import {
   formatDateTimePtBr,
   formatShareStyleLabel,
   formatTimeRemainingPtBr,
+  normalizeRecipientEntry,
   SHARE_DURATION_PRESETS,
   SHARE_STYLE_OPTIONS,
 } from '../utils/cloudUtils';
@@ -65,6 +67,8 @@ export const ShareModal: React.FC<ShareModalProps> = ({
   const [tab, setTab] = useState<ModalTab>('create');
   const [label, setLabel] = useState('');
   const [recipientHint, setRecipientHint] = useState('');
+  const [allowedInput, setAllowedInput] = useState('');
+  const [allowedRecipients, setAllowedRecipients] = useState<string[]>([]);
   const [accessLevel, setAccessLevel] = useState<ShareAccessLevel>('view');
   const [stylePreset, setStylePreset] = useState<SharePageStyle>('card');
   const [accentColor, setAccentColor] = useState('#2563EB');
@@ -85,6 +89,8 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     setError(null);
     setLabel('');
     setRecipientHint('');
+    setAllowedInput('');
+    setAllowedRecipients([]);
     setMaxViews('');
     setAccessLevel(ownerPreferences?.defaultShareAccess || 'view');
     setStylePreset(ownerPreferences?.defaultShareStyle || 'card');
@@ -141,12 +147,19 @@ export const ShareModal: React.FC<ShareModalProps> = ({
       expiresAt = parsed;
     }
 
+    const pendingNormalized = normalizeRecipientEntry(allowedInput);
+    const finalAllowed =
+      pendingNormalized && !allowedRecipients.includes(pendingNormalized)
+        ? [...allowedRecipients, pendingNormalized]
+        : allowedRecipients;
+
     setCreating(true);
     try {
       await createShareLink({
         fileId: file.id,
         label: label.trim() || `Link de ${file.name}`,
         recipientHint: recipientHint.trim(),
+        allowedRecipients: finalAllowed,
         accessLevel,
         stylePreset,
         accentColor,
@@ -159,6 +172,8 @@ export const ShareModal: React.FC<ShareModalProps> = ({
       });
       setLabel('');
       setRecipientHint('');
+      setAllowedInput('');
+      setAllowedRecipients([]);
       setMaxViews('');
       await onChanged();
       setTab('links');
@@ -167,6 +182,15 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     } finally {
       setCreating(false);
     }
+  };
+
+  const handleAddAllowed = () => {
+    const clean = normalizeRecipientEntry(allowedInput);
+    if (!clean) return;
+    if (!allowedRecipients.includes(clean)) {
+      setAllowedRecipients((prev) => [...prev, clean]);
+    }
+    setAllowedInput('');
   };
 
   const handleToggleLevel = async (share: CloudShareRecord) => {
@@ -493,6 +517,84 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                 />
               </div>
 
+              {/* Allowed recipients restriction */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className="text-xs font-semibold flex items-center gap-1.5"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    <Lock size={13} style={{ color: 'var(--accent)' }} />
+                    <span>Permitir somente (opcional)</span>
+                  </span>
+                  <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    {allowedRecipients.length === 0
+                      ? 'Qualquer pessoa com o link'
+                      : `${allowedRecipients.length} autorizado(s)`}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={allowedInput}
+                    onChange={(e) => setAllowedInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ',') {
+                        e.preventDefault();
+                        handleAddAllowed();
+                      }
+                    }}
+                    placeholder="Ex.: @joao ou maria@email.com"
+                    aria-label="Adicionar pessoa permitida"
+                    className="flex-1 h-10 px-3 rounded-xl text-sm outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-subtle)',
+                      border: '1px solid var(--border-color)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddAllowed}
+                    disabled={!allowedInput.trim()}
+                    className="h-10 px-3.5 rounded-xl text-xs font-semibold shrink-0 disabled:opacity-45 hover:bg-[var(--bg-hover)] transition-colors"
+                    style={{
+                      backgroundColor: 'var(--bg-subtle)',
+                      border: '1px solid var(--border-color)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    Adicionar
+                  </button>
+                </div>
+                {allowedRecipients.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {allowedRecipients.map((entry) => (
+                      <span
+                        key={entry}
+                        className="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-full text-[11px] font-semibold"
+                        style={{
+                          backgroundColor: 'var(--accent-soft)',
+                          color: 'var(--accent)',
+                        }}
+                      >
+                        <span className="max-w-[180px] truncate">{entry}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAllowedRecipients((prev) => prev.filter((item) => item !== entry))
+                          }
+                          aria-label={`Remover ${entry}`}
+                          className="w-4 h-4 rounded-full flex items-center justify-center hover:bg-black/10"
+                        >
+                          <X size={11} />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {/* Visitor name requirement toggle */}
               <label className="flex items-center justify-between gap-3 py-1 cursor-pointer select-none">
                 <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
@@ -567,9 +669,20 @@ export const ShareModal: React.FC<ShareModalProps> = ({
                             {formatShareStyleLabel(share.stylePreset)} ·{' '}
                             {formatTimeRemainingPtBr(share.expiresAt, nowTick)}
                           </p>
-                          <p className="text-[11px] tabular-nums mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                            {share.accessLevel === 'download' ? 'Ver e baixar' : 'Só ver'} ·{' '}
-                            {share.viewsCount} vis. · {share.downloadsCount} down.
+                          <p className="text-[11px] tabular-nums mt-0.5 flex flex-wrap items-center gap-x-1.5" style={{ color: 'var(--text-secondary)' }}>
+                            <span>
+                              {share.accessLevel === 'download' ? 'Ver e baixar' : 'Só ver'} ·{' '}
+                              {share.viewsCount} vis. · {share.downloadsCount} down.
+                            </span>
+                            {share.allowedRecipients && share.allowedRecipients.length > 0 && (
+                              <span
+                                className="inline-flex items-center gap-1 font-semibold"
+                                style={{ color: 'var(--accent)' }}
+                              >
+                                <Lock size={11} />
+                                Restrito ({share.allowedRecipients.length})
+                              </span>
+                            )}
                           </p>
                         </div>
                       </div>

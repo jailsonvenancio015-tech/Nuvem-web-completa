@@ -39,6 +39,7 @@ export const PublicShareView: React.FC<PublicShareViewProps> = ({ token, onExit 
   const [opening, setOpening] = useState(false);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [textContent, setTextContent] = useState<string | null>(null);
+  const [grantToken, setGrantToken] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
 
@@ -78,6 +79,7 @@ export const PublicShareView: React.FC<PublicShareViewProps> = ({ token, onExit 
   const isImmersive = stylePreset === 'immersive';
   const isMinimal = stylePreset === 'minimal';
   const requireName = data?.share.requireVisitorName ?? true;
+  const isRestricted = Boolean(data?.share.restrictedAccess);
   const expired = Boolean(data?.share.expiresAt !== null && data && data.share.expiresAt <= nowTick);
 
   const handleOpenFile = async (e: React.FormEvent) => {
@@ -88,19 +90,26 @@ export const PublicShareView: React.FC<PublicShareViewProps> = ({ token, onExit 
       return;
     }
     const cleanName = viewerName.trim();
+    const cleanEmail = viewerEmail.trim();
     if (requireName && !cleanName) {
       setError('Informe seu nome para continuar.');
+      return;
+    }
+    if (isRestricted && !cleanEmail) {
+      setError('Informe seu e-mail ou @usuário autorizado para continuar.');
       return;
     }
     setError(null);
     setOpening(true);
     try {
-      await logPublicShareAccess(token, {
-        viewerName: cleanName || 'Visitante',
-        viewerEmail: viewerEmail.trim(),
+      const accessRes = await logPublicShareAccess(token, {
+        viewerName: cleanName || cleanEmail || 'Visitante',
+        viewerEmail: cleanEmail,
         action: 'view',
       });
-      const blob = await fetchPublicShareBlob(token, false);
+      const tokenPass = accessRes.grantToken || undefined;
+      setGrantToken(tokenPass || null);
+      const blob = await fetchPublicShareBlob(token, false, tokenPass);
       if (data.file.category === 'text' || data.file.category === 'code') {
         setTextContent(await blob.text());
       } else {
@@ -118,12 +127,14 @@ export const PublicShareView: React.FC<PublicShareViewProps> = ({ token, onExit 
     if (!data || data.share.accessLevel !== 'download') return;
     setDownloading(true);
     try {
-      await logPublicShareAccess(token, {
-        viewerName: viewerName.trim() || 'Visitante',
+      const accessRes = await logPublicShareAccess(token, {
+        viewerName: viewerName.trim() || viewerEmail.trim() || 'Visitante',
         viewerEmail: viewerEmail.trim(),
         action: 'download',
       });
-      const blob = await fetchPublicShareBlob(token, true);
+      const tokenPass = accessRes.grantToken || grantToken || undefined;
+      if (accessRes.grantToken) setGrantToken(accessRes.grantToken);
+      const blob = await fetchPublicShareBlob(token, true, tokenPass);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -336,16 +347,30 @@ export const PublicShareView: React.FC<PublicShareViewProps> = ({ token, onExit 
               <span className="truncate opacity-80">{formatDateTimePtBr(data.file.updatedAt).split(' às ')[0]}</span>
             </div>
 
-            {/* Visitor identity inputs (required only when owner enables it) */}
-            {requireName ? (
-              <div className="space-y-2.5">
+            {isRestricted && (
+              <div
+                className="flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium"
+                style={{
+                  backgroundColor: isImmersive ? 'rgba(255,255,255,0.08)' : `${accent}14`,
+                  color: textMain,
+                  border: isImmersive ? '1px solid rgba(255,255,255,0.12)' : `1px solid ${accent}33`,
+                }}
+              >
+                <Lock size={14} style={{ color: accent }} className="shrink-0" />
+                <span>Acesso restrito a pessoas permitidas pelo proprietário.</span>
+              </div>
+            )}
+
+            {/* Visitor identity inputs */}
+            <div className="space-y-2.5">
+              {(requireName || isRestricted) && (
                 <input
                   id="visitor-name"
                   type="text"
-                  required
+                  required={requireName}
                   value={viewerName}
                   onChange={(e) => setViewerName(e.target.value)}
-                  placeholder="Seu nome"
+                  placeholder={requireName ? 'Seu nome' : 'Seu nome (opcional)'}
                   aria-label="Seu nome"
                   autoFocus
                   className="w-full h-11 px-4 rounded-xl text-sm outline-none"
@@ -355,13 +380,15 @@ export const PublicShareView: React.FC<PublicShareViewProps> = ({ token, onExit 
                     color: textMain,
                   }}
                 />
+              )}
+              {!requireName && !isRestricted && (
                 <input
-                  id="visitor-email"
-                  type="email"
-                  value={viewerEmail}
-                  onChange={(e) => setViewerEmail(e.target.value)}
-                  placeholder="Seu e-mail (opcional)"
-                  aria-label="Seu e-mail"
+                  id="visitor-name-optional"
+                  type="text"
+                  value={viewerName}
+                  onChange={(e) => setViewerName(e.target.value)}
+                  placeholder="Seu nome (opcional)"
+                  aria-label="Seu nome opcional"
                   className="w-full h-11 px-4 rounded-xl text-sm outline-none"
                   style={{
                     backgroundColor: inputBg,
@@ -369,23 +396,33 @@ export const PublicShareView: React.FC<PublicShareViewProps> = ({ token, onExit 
                     color: textMain,
                   }}
                 />
-              </div>
-            ) : (
-              <input
-                id="visitor-name-optional"
-                type="text"
-                value={viewerName}
-                onChange={(e) => setViewerName(e.target.value)}
-                placeholder="Seu nome (opcional)"
-                aria-label="Seu nome opcional"
-                className="w-full h-11 px-4 rounded-xl text-sm outline-none"
-                style={{
-                  backgroundColor: inputBg,
-                  border: inputBorder,
-                  color: textMain,
-                }}
-              />
-            )}
+              )}
+              {(requireName || isRestricted) && (
+                <input
+                  id="visitor-email"
+                  type="text"
+                  required={isRestricted}
+                  value={viewerEmail}
+                  onChange={(e) => setViewerEmail(e.target.value)}
+                  placeholder={
+                    isRestricted
+                      ? 'Seu e-mail ou @usuário autorizado'
+                      : 'Seu e-mail (opcional)'
+                  }
+                  aria-label={
+                    isRestricted
+                      ? 'Seu e-mail ou usuário autorizado'
+                      : 'Seu e-mail'
+                  }
+                  className="w-full h-11 px-4 rounded-xl text-sm outline-none"
+                  style={{
+                    backgroundColor: inputBg,
+                    border: inputBorder,
+                    color: textMain,
+                  }}
+                />
+              )}
+            </div>
 
             {error && <p className="text-xs font-medium text-red-500">{error}</p>}
 
